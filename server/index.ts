@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, hasGemini, hasOpenai } from "./config.ts";
@@ -7,10 +8,96 @@ import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
 import { pingRedis } from "./redis.ts";
 import { ensureVolume, filesRoot } from "./storage.ts";
+import { createSurveyQuestion, generateImage, optimizePrompt } from "./ai.ts";
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
+app.use((_req, res, next) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  next();
+});
+
+const SESSION_COOKIE = "first_try_session";
+const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+function sessionSignature(timestamp: string) {
+  return createHmac("sha256", config.appPassword).update(timestamp).digest("hex");
+}
+
+function hasValidSession(req: express.Request) {
+  if (!config.appPassword) return true;
+  const cookieHeader = req.headers.cookie ?? "";
+  const cookie = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${SESSION_COOKIE}=`))
+    ?.slice(SESSION_COOKIE.length + 1);
+  if (!cookie) return false;
+
+  const [timestamp, signature, extra] = cookie.split(".");
+  if (!timestamp || !signature || extra || !/^\d+$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) {
+    return false;
+  }
+  const issuedAt = Number(timestamp);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(issuedAt) || issuedAt > now || now - issuedAt > SESSION_MAX_AGE_SECONDS) {
+    return false;
+  }
+  const expected = Buffer.from(sessionSignature(timestamp), "hex");
+  const received = Buffer.from(signature, "hex");
+  return timingSafeEqual(expected, received);
+}
+
+function setSessionCookie(res: express.Response, value: string, maxAge: number) {
+  const secure = process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT !== undefined;
+  res.cookie(SESSION_COOKIE, value, {
+    httpOnly: true,
+    secure,
+    sameSite: "strict",
+    path: "/",
+    maxAge: maxAge * 1000,
+  });
+}
+
+app.get("/api/auth/status", (req, res) => {
+  res.json({ protected: Boolean(config.appPassword), authenticated: hasValidSession(req) });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  if (!config.appPassword) return res.json({ authenticated: true });
+  const supplied = typeof req.body?.password === "string" ? req.body.password : "";
+  const expectedHash = createHash("sha256").update(config.appPassword).digest();
+  const suppliedHash = createHash("sha256").update(supplied).digest();
+  if (!timingSafeEqual(expectedHash, suppliedHash)) {
+    return res.status(401).json({ error: "Incorrect password." });
+  }
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  setSessionCookie(res, `${timestamp}.${sessionSignature(timestamp)}`, SESSION_MAX_AGE_SECONDS);
+  res.json({ authenticated: true });
+});
+
+app.post("/api/auth/logout", (_req, res) => {
+  setSessionCookie(res, "", 0);
+  res.json({ authenticated: false });
+});
+
+app.use((req, res, next) => {
+  if (
+    !config.appPassword ||
+    req.path === "/health" ||
+    req.path === "/robots.txt" ||
+    req.path === "/api/auth/status" ||
+    req.path === "/api/auth/login" ||
+    req.path === "/api/auth/logout" ||
+    hasValidSession(req)
+  ) {
+    return next();
+  }
+  if (req.path.startsWith("/api/")) return res.status(401).json({ error: "Authentication required." });
+  return res.status(401).send("Authentication required.");
+});
 
 app.get("/health", async (_req, res) => {
   try {
@@ -50,6 +137,46 @@ app.get("/api/config", (_req, res) => {
     vendors: { openai: hasOpenai, google: hasGemini },
     models,
   });
+});
+
+app.post("/api/chat/survey", async (req, res) => {
+  try {
+    const { idea, orientation, answers, questionNumber, totalQuestions, revision } = req.body ?? {};
+    if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
+    if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+    const result = await createSurveyQuestion({ idea, orientation, answers, questionNumber, totalQuestions, revision });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Could not create a survey question" });
+  }
+});
+
+app.post("/api/prompts/optimize", async (req, res) => {
+  try {
+    const { idea, orientation, answers, revision } = req.body ?? {};
+    if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
+    if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+    const prompt = await optimizePrompt({ idea, orientation, answers, revision });
+    res.json({ prompt });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Could not optimize the prompt" });
+  }
+});
+
+app.post("/api/images/generate", async (req, res) => {
+  const { prompt, orientation, modelIds, source = "chat", sourceId } = req.body ?? {};
+  if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "A prompt is required" });
+  if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+  if (!Array.isArray(modelIds) || modelIds.length < 1 || modelIds.length > 4) return res.status(400).json({ error: "Select between one and four image models" });
+  const results = await Promise.allSettled(
+    modelIds.map((modelId: string) => generateImage({ modelId, prompt: prompt.trim(), orientation, source, sourceId }))
+  );
+  const images = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+  const errors = results.flatMap((result, index) => result.status === "rejected"
+    ? [{ modelId: modelIds[index], error: result.reason instanceof Error ? result.reason.message : "Image generation failed" }]
+    : []);
+  if (!images.length) return res.status(502).json({ error: errors.map((e) => `${e.modelId}: ${e.error}`).join("; ") });
+  res.json({ images, errors });
 });
 
 app.use("/files", express.static(filesRoot(), { fallthrough: false }));

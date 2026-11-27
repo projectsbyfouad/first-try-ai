@@ -18,6 +18,7 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL ?? "",
   redisUrl: process.env.REDIS_URL ?? process.env.REDIS_PRIVATE_URL ?? "",
   volumePath: process.env.RAILWAY_VOLUME_MOUNT_PATH ?? process.env.VOLUME_PATH ?? "./data",
+  appPassword: process.env.APP_PASSWORD ?? "",
   textProvider: textProvider(),
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
   geminiApiKey:

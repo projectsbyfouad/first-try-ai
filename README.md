@@ -38,7 +38,9 @@ npm run dev
    - `GEMINI_API_KEY` — required for Nano Banana 2.1 / 2 Lite, and if `TEXT_PROVIDER=google`
    Set both keys to use Google and OpenAI image models in the same run.
 6. Optional: `OPENAI_RPM` (default 20), `GEMINI_RPM` (default 20). Railway sets `PORT`.
+7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset to disable password protection.
 
 Schema is applied on boot from `server/schema.sql`. Health check: `GET /health` (Postgres + Redis).
+The app also sends `noindex` directives and serves a `robots.txt` that disallows crawling.
 
 Outbound provider calls must use `throttledFetch()` in `server/providers.ts` so Redis can pace them.

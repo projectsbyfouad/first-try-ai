@@ -23,6 +23,7 @@ type Stage =
   | "orientation"
   | "chatting"
   | "survey"
+  | "thinking"
   | "prompt"
   | "generating"
   | "results";
@@ -47,63 +48,9 @@ type Message =
   | { id: string; role: "prompt"; text: string; approved?: boolean }
   | { id: string; role: "images"; urls: string[]; models: string[] };
 
-const SEED_THREADS: Thread[] = [
-  { id: "t1", title: "Harbor at dusk", archived: false, updated: "2h ago" },
-  { id: "t2", title: "Ceramic fox figurine", archived: false, updated: "Yesterday" },
-  { id: "t3", title: "Alpine cabin snow", archived: false, updated: "Mon" },
-  { id: "t4", title: "Neon noodle stall", archived: true, updated: "Last week" },
-  { id: "t5", title: "Botanical still life", archived: true, updated: "Oct 12" },
-];
-
-const SAMPLE_QUESTIONS: { question: string; options: [string, string, string] }[] = [
-  {
-    question: "How should the lighting feel?",
-    options: [
-      "Warm late-afternoon sun, long shadows",
-      "Soft overcast, even and gentle",
-      "Dramatic rim light against a dark scene",
-    ],
-  },
-  {
-    question: "Where should the camera sit?",
-    options: [
-      "Eye-level, intimate and close",
-      "Slightly above, showing more of the setting",
-      "Low angle, subject towering in frame",
-    ],
-  },
-  {
-    question: "What visual style should carry the image?",
-    options: [
-      "Photoreal cinematic still",
-      "Painterly oil with visible brushwork",
-      "Clean editorial illustration",
-    ],
-  },
-  {
-    question: "How much of the surroundings should we see?",
-    options: [
-      "Tight crop on the subject",
-      "Medium shot with supporting context",
-      "Wide establishing view",
-    ],
-  },
-  {
-    question: "What mood should linger after looking?",
-    options: ["Quiet and nostalgic", "Curious and slightly uncanny", "Joyful and sunlit"],
-  },
-];
-
-const PLACEHOLDER_IMAGES = [
-  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=640&q=80",
-  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=640&q=80",
-  "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=640&q=80",
-  "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=640&q=80",
-];
-
 export function ChatPage() {
   const { models } = useConfig();
-  const [threads, setThreads] = useState(SEED_THREADS);
+  const [threads, setThreads] = useState<Thread[]>([]);
   const [listOpen, setListOpen] = useState(false);
   const [listTab, setListTab] = useState<"active" | "archived">("active");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -114,6 +61,9 @@ export function ChatPage() {
   const [customAnswer, setCustomAnswer] = useState("");
   const [composer, setComposer] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [idea, setIdea] = useState("");
+  const [revision, setRevision] = useState("");
+  const [surveyAnswers, setSurveyAnswers] = useState<{ question: string; answer: string }[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([...DEFAULT_MODEL_IDS]);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -153,6 +103,9 @@ export function ChatPage() {
     setMessages([]);
     setOrientation(null);
     setSurveyIndex(0);
+    setIdea("");
+    setRevision("");
+    setSurveyAnswers([]);
     setStage("orientation");
     setListOpen(false);
     setComposer("");
@@ -174,53 +127,32 @@ export function ChatPage() {
     });
   }
 
-  function sendIdea() {
+  async function sendIdea() {
     const text = composer.trim();
-    if (!text || stage === "orientation") return;
+    if (!text || stage === "orientation" || stage === "thinking" || stage === "generating") return;
     const userMsg: Message = { id: uid(), role: "user", text };
     const next: Message[] = [...messages, userMsg];
 
     if (stage === "idle" || stage === "chatting") {
       const title = text.split(" ").slice(0, 4).join(" ");
       if (activeThread && activeThread.title === "New chat") renameThread(activeThread.id, title);
-      next.push({
-        id: uid(),
-        role: "assistant",
-        text: `Great — I’ll ask ${surveyLength} questions to lock in the details. First one:`,
-      });
-      const q = SAMPLE_QUESTIONS[0];
-      next.push({
-        id: uid(),
-        role: "survey",
-        question: q.question,
-        options: q.options,
-      });
       setMessages(next);
-      setStage("survey");
+      setIdea(text);
+      setRevision("");
+      setSurveyAnswers([]);
       setSurveyIndex(0);
       setComposer("");
+      await askSurveyQuestion(text, "", [], 0);
       return;
     }
 
     if (stage === "results" || stage === "prompt") {
-      next.push({
-        id: uid(),
-        role: "assistant",
-        text: "I want to make sure I catch the change. One quick clarifying question:",
-      });
-      next.push({
-        id: uid(),
-        role: "survey",
-        question: "What should shift most in the next version?",
-        options: [
-          "Color and atmosphere",
-          "Composition and framing",
-          "Subject details and styling",
-        ],
-      });
       setMessages(next);
-      setStage("survey");
+      setRevision(text);
+      setSurveyAnswers([]);
+      setSurveyIndex(0);
       setComposer("");
+      await askSurveyQuestion(idea, text, [], 0);
       return;
     }
 
@@ -228,57 +160,124 @@ export function ChatPage() {
     setComposer("");
   }
 
-  function answerSurvey(messageId: string, answer: string) {
+  async function askSurveyQuestion(
+    subject: string,
+    revisionText: string,
+    answers: { question: string; answer: string }[],
+    index: number
+  ) {
+    const loadingId = uid();
+    setMessages((prev) => [
+      ...prev,
+      { id: loadingId, role: "assistant", text: index === 0 ? "Tailoring your survey…" : "Choosing the next question…" },
+    ]);
+    setStage("thinking");
+    try {
+      const response = await fetch("/api/chat/survey", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idea: subject,
+          orientation,
+          answers,
+          questionNumber: index + 1,
+          totalQuestions: surveyLength,
+          revision: revisionText,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not prepare the survey.");
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        ...(index === 0
+          ? [{ id: uid(), role: "assistant" as const, text: `Great — I’ll ask ${surveyLength} questions tailored to your idea. First one:` }]
+          : []),
+        { id: uid(), role: "survey", question: data.question, options: data.options },
+      ]);
+      setSurveyIndex(index);
+      setStage("survey");
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        { id: uid(), role: "assistant", text: `I couldn’t prepare the survey: ${errorMessage(error)}` },
+      ]);
+      setStage("chatting");
+    }
+  }
+
+  async function answerSurvey(messageId: string, answer: string) {
+    const survey = messages.find((m) => m.id === messageId && m.role === "survey");
+    if (!survey || survey.role !== "survey" || survey.answered || stage !== "survey") return;
     setMessages((prev) =>
       prev.map((m) => (m.id === messageId && m.role === "survey" ? { ...m, answered: answer } : m))
     );
     setCustomAnswer("");
+    const answers = [...surveyAnswers, { question: survey.question, answer }];
+    setSurveyAnswers(answers);
+    setMessages((prev) => [...prev, { id: uid(), role: "user", text: answer }]);
     const nextIndex = surveyIndex + 1;
-    if (stage === "survey" && nextIndex < surveyLength && SAMPLE_QUESTIONS[nextIndex]) {
-      setSurveyIndex(nextIndex);
-      const q = SAMPLE_QUESTIONS[nextIndex];
-      setMessages((prev) => [
-        ...prev,
-        { id: uid(), role: "user", text: answer },
-        {
-          id: uid(),
-          role: "survey",
-          question: q.question,
-          options: q.options,
-        },
-      ]);
+    if (nextIndex < surveyLength) {
+      await askSurveyQuestion(idea, revision, answers, nextIndex);
       return;
     }
-    const prompt =
-      "A quiet harbor at dusk, fishing boats clustered along a weathered pier, warm late-afternoon light catching wet planks, cinematic photoreal still, eye-level medium shot, nostalgic and still.";
-    setMessages((prev) => [
-      ...prev,
-      { id: uid(), role: "user", text: answer },
-      {
-        id: uid(),
-        role: "assistant",
-        text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode.",
-      },
-      { id: uid(), role: "prompt", text: prompt },
-    ]);
-    setStage("prompt");
+    const loadingId = uid();
+    setMessages((prev) => [...prev, { id: loadingId, role: "assistant", text: "Writing your optimized prompt…" }]);
+    setStage("thinking");
+    try {
+      const response = await fetch("/api/prompts/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idea, orientation, answers, revision }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not optimize the prompt.");
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        { id: uid(), role: "assistant", text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode." },
+        { id: uid(), role: "prompt", text: data.prompt },
+      ]);
+      setStage("prompt");
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        { id: uid(), role: "assistant", text: `I couldn’t write the optimized prompt: ${errorMessage(error)}` },
+      ]);
+      setStage("chatting");
+    }
   }
 
-  function approvePrompt(id: string) {
+  async function approvePrompt(id: string) {
+    const prompt = messages.find((m) => m.id === id && m.role === "prompt");
+    if (!prompt || prompt.role !== "prompt" || prompt.approved || stage !== "prompt") return;
     setMessages((prev) =>
       prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: true } : m))
     );
     setStage("generating");
-    window.setTimeout(() => {
-      const models = selectedModels.slice(0, 4);
+    try {
+      const response = await fetch("/api/images/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: prompt.text,
+          orientation,
+          modelIds: selectedModels.slice(0, 4),
+          source: "chat",
+          sourceId: activeId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Image generation failed.");
       setMessages((prev) => [
         ...prev,
         {
           id: uid(),
           role: "images",
-          models,
-          urls: PLACEHOLDER_IMAGES.slice(0, Math.max(models.length, 1)),
+          models: data.images.map((image: { modelId: string }) => image.modelId),
+          urls: data.images.map((image: { url: string }) => image.url),
         },
+        ...(data.errors?.length
+          ? [{ id: uid(), role: "assistant" as const, text: `Some models failed: ${data.errors.map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`).join("; ")}` }]
+          : []),
         {
           id: uid(),
           role: "assistant",
@@ -286,7 +285,16 @@ export function ChatPage() {
         },
       ]);
       setStage("results");
-    }, 900);
+    } catch (error) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: false } : m))
+      );
+      setMessages((prev) => [
+        ...prev,
+        { id: uid(), role: "assistant", text: `Image generation failed: ${errorMessage(error)}` },
+      ]);
+      setStage("prompt");
+    }
   }
 
   return (
@@ -440,6 +448,7 @@ export function ChatPage() {
                 setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
                 onApprove={approvePrompt}
+                answering={stage !== "survey"}
                 generating={stage === "generating"}
               />
             ))}
@@ -496,7 +505,7 @@ export function ChatPage() {
                   sendIdea();
                 }
               }}
-              disabled={stage === "orientation" || stage === "generating"}
+                 disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
               placeholder={
                 stage === "orientation"
                   ? "Choose an orientation first"
@@ -510,7 +519,7 @@ export function ChatPage() {
             <button
               onClick={sendIdea}
               className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
-              disabled={!composer.trim() || stage === "orientation"}
+              disabled={!composer.trim() || stage === "orientation" || stage === "thinking" || stage === "generating"}
             >
               <IconSend size={16} stroke={1.75} />
               Send
@@ -671,6 +680,7 @@ function MessageBubble({
   setCustomAnswer,
   onAnswer,
   onApprove,
+  answering,
   generating,
 }: {
   message: Message;
@@ -679,6 +689,7 @@ function MessageBubble({
   setCustomAnswer: (s: string) => void;
   onAnswer: (id: string, answer: string) => void;
   onApprove: (id: string) => void;
+  answering: boolean;
   generating: boolean;
 }) {
   if (message.role === "user") {
@@ -703,7 +714,7 @@ function MessageBubble({
           {message.options.map((opt) => (
             <button
               key={opt}
-              disabled={!!message.answered}
+              disabled={!!message.answered || answering}
               onClick={() => onAnswer(message.id, opt)}
               className={`rounded-xl border px-4 py-3 text-left text-sm ${
                 message.answered === opt
@@ -715,7 +726,7 @@ function MessageBubble({
             </button>
           ))}
         </div>
-        {!message.answered && (
+        {!message.answered && !answering && (
           <form
             className="mt-3 flex gap-2"
             onSubmit={(e) => {
@@ -775,4 +786,8 @@ function MessageBubble({
 
 function uid() {
   return Math.random().toString(36).slice(2, 9);
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Please try again.";
 }
