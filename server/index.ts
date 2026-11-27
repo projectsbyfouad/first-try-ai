@@ -22,6 +22,12 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Keep orientation validation at the HTTP boundary so malformed client state
+// never reaches a provider request with an ambiguous image format.
+function isOrientation(value: unknown): value is "square" | "landscape" | "portrait" {
+  return value === "square" || value === "landscape" || value === "portrait";
+}
+
 const SESSION_COOKIE = "first_try_session";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
@@ -156,7 +162,9 @@ app.post("/api/chat/survey", async (req, res) => {
   try {
     const { idea, orientation, answers, questionNumber, totalQuestions, revision } = req.body ?? {};
     if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
-    if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+    if (!isOrientation(orientation)) {
+      return res.status(400).json({ error: "Choose a valid image orientation before preparing the survey." });
+    }
     const result = await createSurveyQuestion({ idea, orientation, answers, questionNumber, totalQuestions, revision });
     res.json(result);
   } catch (err) {
@@ -170,7 +178,7 @@ app.post("/api/prompts/optimize", async (req, res) => {
   try {
     const { idea, orientation, answers, revision } = req.body ?? {};
     if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
-    if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+    if (!isOrientation(orientation)) return res.status(400).json({ error: "Invalid orientation" });
     const prompt = await optimizePrompt({ idea, orientation, answers, revision });
     res.json({ prompt });
   } catch (err) {
@@ -200,7 +208,7 @@ app.post("/api/images/generate", async (req, res) => {
   // provider failure does not discard images produced by the others.
   const { prompt, orientation, modelIds, source = "chat", sourceId } = req.body ?? {};
   if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "A prompt is required" });
-  if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
+  if (!isOrientation(orientation)) return res.status(400).json({ error: "Invalid orientation" });
   if (!Array.isArray(modelIds) || modelIds.length < 1 || modelIds.length > 4) return res.status(400).json({ error: "Select between one and four image models" });
   const results = await Promise.allSettled(
     modelIds.map((modelId: string) => generateImage({ modelId, prompt: prompt.trim(), orientation, source, sourceId }))
@@ -303,7 +311,7 @@ app.put("/api/chats/:id", async (req, res) => {
   if (typeof title !== "string" || !title.trim() || typeof archived !== "boolean" || !Array.isArray(messages)) {
     return res.status(400).json({ error: "Invalid chat data" });
   }
-  if (orientation !== null && !["square", "landscape", "portrait"].includes(orientation)) {
+  if (orientation !== null && !isOrientation(orientation)) {
     return res.status(400).json({ error: "Invalid orientation" });
   }
   try {

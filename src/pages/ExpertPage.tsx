@@ -25,6 +25,14 @@ type Batch = {
   lastGeneratedAt: number;
 };
 
+type OptimizedPreview = {
+  original: string;
+  value: string;
+};
+type RetryRequest =
+  | { kind: "optimize"; prompt: string }
+  | { kind: "generate"; prompt: string; batchId?: string };
+
 // Expert mode currently demonstrates prompt batching with local sample images;
 // keep its preview assets separate from the server-backed Chat gallery.
 const PLACEHOLDERS = [
@@ -81,7 +89,10 @@ export function ExpertPage() {
   const [selected, setSelected] = useState<string[]>([...DEFAULT_MODEL_IDS]);
   const [batches, setBatches] = useState<Batch[]>(SEED);
   const [optimizing, setOptimizing] = useState(false);
+  const [optimizedPreview, setOptimizedPreview] = useState<OptimizedPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [operationError, setOperationError] = useState("");
+  const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
   const [modelsOpen, setModelsOpen] = useState(false);
 
   useEffect(() => {
@@ -107,16 +118,30 @@ export function ExpertPage() {
   }
 
   function optimizePrompt() {
+    runOptimization(prompt.trim());
+  }
+
+  function runOptimization(raw: string) {
     // This lightweight local refinement keeps the standalone expert demo
-    // responsive without spending a provider call on this sample flow.
-    const raw = prompt.trim();
+    // responsive without spending a provider call on this sample flow. Keep
+    // the result separate until the user explicitly applies or rejects it.
     if (!raw) return;
     setOptimizing(true);
+    setOperationError("");
+    setRetryRequest(null);
     window.setTimeout(() => {
-      setPrompt(
-        `${raw.replace(/\.\s*$/, "")}, precise subject description, coherent lighting and atmosphere, intentional composition, high-fidelity detail without extra clutter.`
-      );
-      setOptimizing(false);
+      try {
+        setOptimizedPreview({
+          original: raw,
+          value: `${raw.replace(/\.\s*$/, "")}, precise subject description, coherent lighting and atmosphere, intentional composition, high-fidelity detail without extra clutter.`,
+        });
+      } catch (error) {
+        setOperationError(error instanceof Error ? error.message : "Could not optimize this prompt.");
+        setRetryRequest({ kind: "optimize", prompt: raw });
+      } finally {
+        // Always release the pending state even when a local transformation fails.
+        setOptimizing(false);
+      }
     }, 500);
   }
 
@@ -136,36 +161,51 @@ export function ExpertPage() {
   function generate(fromPrompt?: string, existingBatchId?: string) {
     // Reuse a batch for the same prompt (or an explicit retry) so repeated
     // runs remain grouped together and the changed batch can move to the top.
+    // Leave the composer untouched: the created batch also displays a labeled
+    // copy of this submitted prompt as part of its own history.
     const text = (fromPrompt ?? prompt).trim();
     if (!text || selected.length === 0) return;
     const matchId =
       existingBatchId ??
       batches.find((b) => b.prompt.trim() === text)?.id;
 
+    setOperationError("");
+    setRetryRequest(null);
     setBusyId(matchId ?? "new");
     window.setTimeout(() => {
-      setBatches((prev) => {
-        const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
-        if (idx >= 0) {
-          const batch = prev[idx];
-          const updated: Batch = {
-            ...batch,
-            images: addImages(batch.images, selected),
+      try {
+        setBatches((prev) => {
+          const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
+          if (idx >= 0) {
+            const batch = prev[idx];
+            const updated: Batch = {
+              ...batch,
+              images: addImages(batch.images, selected),
+              lastGeneratedAt: Date.now(),
+            };
+            return [updated, ...prev.filter((_, i) => i !== idx)];
+          }
+          const created: Batch = {
+            id: uid(),
+            prompt: text,
             lastGeneratedAt: Date.now(),
+            images: addImages([], selected),
           };
-          return [updated, ...prev.filter((_, i) => i !== idx)];
-        }
-        const created: Batch = {
-          id: uid(),
-          prompt: text,
-          lastGeneratedAt: Date.now(),
-          images: addImages([], selected),
-        };
-        return [created, ...prev];
-      });
-      setBusyId(null);
-      if (!fromPrompt) setPrompt("");
+          return [created, ...prev];
+        });
+      } catch (error) {
+        setOperationError(error instanceof Error ? error.message : "Image generation failed.");
+        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+      } finally {
+        setBusyId(null);
+      }
     }, 700);
+  }
+
+  function retryOperation() {
+    if (!retryRequest || busyId !== null || optimizing) return;
+    if (retryRequest.kind === "optimize") runOptimization(retryRequest.prompt);
+    else generate(retryRequest.prompt, retryRequest.batchId);
   }
 
   // Sort a copy so rendering by recency never mutates the state array.
@@ -244,14 +284,15 @@ export function ExpertPage() {
               <textarea
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                disabled={optimizing || optimizedPreview !== null}
                 rows={5}
                 placeholder="Write the prompt you want to compare across models…"
-                className="w-full resize-y rounded-2xl border border-line bg-paper/50 px-4 py-3 text-sm leading-relaxed outline-none focus:border-indigo"
+                className="w-full resize-y rounded-2xl border border-line bg-paper/50 px-4 py-3 text-sm leading-relaxed outline-none focus:border-indigo disabled:opacity-70"
               />
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   onClick={optimizePrompt}
-                  disabled={!prompt.trim() || optimizing}
+                  disabled={!prompt.trim() || optimizing || optimizedPreview !== null}
                   className="inline-flex items-center gap-1.5 rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2 disabled:opacity-40"
                 >
                   <IconWand size={16} stroke={1.75} />
@@ -259,7 +300,7 @@ export function ExpertPage() {
                 </button>
                 <button
                   onClick={() => generate()}
-                  disabled={!prompt.trim() || selected.length === 0 || busyId !== null}
+                  disabled={!prompt.trim() || selected.length === 0 || busyId !== null || optimizing || optimizedPreview !== null}
                   className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
                 >
                   <IconPlayerPlay size={16} stroke={1.75} />
@@ -269,16 +310,102 @@ export function ExpertPage() {
                   Same prompt text joins the existing batch.
                 </span>
               </div>
+              {operationError && (
+                <div
+                  role="alert"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                >
+                  <span>{operationError}</span>
+                  {retryRequest && (
+                    <button
+                      onClick={retryOperation}
+                      disabled={busyId !== null || optimizing}
+                      className="rounded-lg border border-red-200 px-3 py-1.5 font-medium hover:bg-red-100 disabled:opacity-50"
+                    >
+                      Retry {retryRequest.kind === "optimize" ? "optimization" : "generation"}
+                    </button>
+                  )}
+                </div>
+              )}
+              {optimizedPreview && (
+                <section
+                  aria-labelledby="optimized-prompt-title"
+                  className="mt-4 rounded-2xl border border-indigo/30 bg-paper p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 id="optimized-prompt-title" className="text-sm font-semibold">
+                        Review optimized prompt
+                      </h2>
+                      <p className="mt-1 text-xs text-ink-muted">
+                        The original stays unchanged until you apply this version.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    <div>
+                      <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                        Original prompt
+                      </p>
+                      <p className="min-h-28 rounded-xl border border-line bg-raised px-3 py-2.5 text-sm leading-relaxed">
+                        {optimizedPreview.original}
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="optimized-prompt-preview"
+                        className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-ink-muted"
+                      >
+                        Editable optimized prompt
+                      </label>
+                      <textarea
+                        id="optimized-prompt-preview"
+                        value={optimizedPreview.value}
+                        onChange={(e) =>
+                          setOptimizedPreview((current) =>
+                            current ? { ...current, value: e.target.value } : current
+                          )
+                        }
+                        rows={4}
+                        className="w-full resize-y rounded-xl border border-line bg-raised px-3 py-2.5 text-sm leading-relaxed outline-none focus:border-indigo"
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      onClick={() => {
+                        setPrompt(optimizedPreview.value);
+                        setOptimizedPreview(null);
+                      }}
+                      disabled={!optimizedPreview.value.trim()}
+                      className="rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                    >
+                      Apply optimized prompt
+                    </button>
+                    <button
+                      onClick={() => setOptimizedPreview(null)}
+                      className="rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2"
+                    >
+                      Keep original
+                    </button>
+                  </div>
+                </section>
+              )}
             </div>
 
             <div className="mt-8 space-y-8">
               {sorted.map((batch) => (
                 <article key={batch.id} className="rounded-3xl border border-line bg-raised p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <p className="max-w-[720px] font-serif text-xl leading-snug">{batch.prompt}</p>
+                    <div className="max-w-[720px]">
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                        Submitted prompt for this batch
+                      </p>
+                      <p className="mt-1 font-serif text-xl leading-snug">{batch.prompt}</p>
+                    </div>
                     <button
                       onClick={() => generate(batch.prompt, batch.id)}
-                      disabled={busyId !== null || selected.length === 0}
+                      disabled={busyId !== null || selected.length === 0 || optimizing}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs hover:bg-paper-2 disabled:opacity-40"
                     >
                       <IconRefresh size={14} stroke={1.75} />

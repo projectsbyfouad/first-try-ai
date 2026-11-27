@@ -3,6 +3,7 @@ import {
   IconArchiveOff,
   IconCheck,
   IconCpu,
+  IconLoader2,
   IconList,
   IconPencil,
   IconPlus,
@@ -20,6 +21,18 @@ import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
+type SurveyRequest = {
+  subject: string;
+  revisionText: string;
+  answers: { question: string; answer: string }[];
+  index: number;
+};
+type OptimizeRequest = {
+  idea: string;
+  orientation: Orientation;
+  answers: { question: string; answer: string }[];
+  revision: string;
+};
 // The stage is the workflow state machine: it controls which answer,
 // generation, or prompt-approval actions are currently legal in the UI.
 type Stage =
@@ -44,7 +57,7 @@ type Thread = {
 // interactive surveys, approval prompts, and generated image groups.
 type Message =
   | { id: string; role: "user"; text: string }
-  | { id: string; role: "assistant"; text: string }
+  | { id: string; role: "assistant"; text: string; alert?: boolean }
   | {
       id: string;
       role: "survey";
@@ -74,6 +87,15 @@ export function ChatPage() {
   const [orientation, setOrientation] = useState<Orientation | null>(null);
   const [surveyLength, setSurveyLength] = useState(5);
   const [surveyIndex, setSurveyIndex] = useState(0);
+  const [surveyError, setSurveyError] = useState("");
+  const [surveyRetry, setSurveyRetry] = useState<SurveyRequest | null>(null);
+  const [optimizationError, setOptimizationError] = useState("");
+  const [optimizationRetry, setOptimizationRetry] = useState<OptimizeRequest | null>(null);
+  const [generationRetry, setGenerationRetry] = useState<{
+    promptId: string;
+    modelIds: string[];
+  } | null>(null);
+  const [composerError, setComposerError] = useState("");
   const [customAnswer, setCustomAnswer] = useState("");
   const [composer, setComposer] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -364,7 +386,22 @@ export function ChatPage() {
     // or becomes a revision, while survey answers and prompt approval use their
     // dedicated controls below.
     const text = composer.trim();
-    if (!text || stage === "orientation" || stage === "thinking" || stage === "generating") return;
+    if (stage === "orientation" || stage === "thinking" || stage === "generating") return;
+    if (!text) {
+      setComposerError("Enter an idea or revision before sending.");
+      return;
+    }
+    if ((stage === "idle" || stage === "chatting" || stage === "results" || stage === "prompt") &&
+      !isOrientation(orientation)) {
+      setComposerError("Choose an image orientation before starting the survey.");
+      setStage("orientation");
+      return;
+    }
+    setComposerError("");
+    setSurveyError("");
+    setSurveyRetry(null);
+    setOptimizationError("");
+    setOptimizationRetry(null);
     const userMsg: Message = { id: uid(), role: "user", text };
     const next: Message[] = [...messages, userMsg];
 
@@ -379,8 +416,7 @@ export function ChatPage() {
       setRevision("");
       setSurveyAnswers([]);
       setSurveyIndex(0);
-      setComposer("");
-      await askSurveyQuestion(text, "", [], 0);
+      if (await askSurveyQuestion(text, "", [], 0)) setComposer("");
       return;
     }
 
@@ -389,8 +425,7 @@ export function ChatPage() {
       setRevision(text);
       setSurveyAnswers([]);
       setSurveyIndex(0);
-      setComposer("");
-      await askSurveyQuestion(idea, text, [], 0);
+      if (await askSurveyQuestion(idea, text, [], 0)) setComposer("");
       return;
     }
 
@@ -403,13 +438,21 @@ export function ChatPage() {
     revisionText: string,
     answers: { question: string; answer: string }[],
     index: number
-  ) {
+  ): Promise<boolean> {
     // Insert a temporary assistant message so the user gets immediate feedback
     // while the selected text provider prepares a context-aware question.
+    const request: SurveyRequest = { subject, revisionText, answers, index };
+    if (!isOrientation(orientation)) {
+      setSurveyRetry(request);
+      setSurveyError("Choose an image orientation before preparing the survey.");
+      setStage("orientation");
+      return false;
+    }
     const loadingId = uid();
+    setSurveyError("");
     setMessages((prev) => [
       ...prev,
-      { id: loadingId, role: "assistant", text: index === 0 ? "Tailoring your survey…" : "Choosing the next question…" },
+      { id: loadingId, role: "assistant", text: index === 0 ? "Preparing your survey…" : "Choosing the next question…" },
     ]);
     setStage("thinking");
     try {
@@ -436,13 +479,72 @@ export function ChatPage() {
       ]);
       setSurveyIndex(index);
       setStage("survey");
+      setSurveyRetry(null);
+      return true;
     } catch (error) {
+      setSurveyRetry(request);
+      setSurveyError(errorMessage(error));
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: `I couldn’t prepare the survey: ${errorMessage(error)}` },
+        { id: uid(), role: "assistant", text: "I couldn’t prepare the survey. Check the message below and retry when you’re ready." },
+      ]);
+      setStage("chatting");
+      return false;
+    }
+  }
+
+  function retrySurvey() {
+    if (!surveyRetry || stage === "thinking") return;
+    void askSurveyQuestion(
+      surveyRetry.subject,
+      surveyRetry.revisionText,
+      surveyRetry.answers,
+      surveyRetry.index
+    ).then((succeeded) => {
+      // Preserve edits made after failure; only clear the exact submitted prompt
+      // once its retry succeeds.
+      const submittedText = surveyRetry.revisionText || surveyRetry.subject;
+      if (succeeded && composer.trim() === submittedText.trim()) setComposer("");
+    });
+  }
+
+  async function prepareOptimizedPrompt(request: OptimizeRequest) {
+    const loadingId = uid();
+    setOptimizationError("");
+    setMessages((prev) => [
+      ...prev,
+      { id: loadingId, role: "assistant", text: "Writing your optimized prompt…" },
+    ]);
+    setStage("thinking");
+    try {
+      const response = await fetch("/api/prompts/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not optimize the prompt.");
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        { id: uid(), role: "assistant", text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode." },
+        { id: uid(), role: "prompt", text: data.prompt },
+      ]);
+      setOptimizationRetry(null);
+      setStage("prompt");
+    } catch (error) {
+      setOptimizationRetry(request);
+      setOptimizationError(errorMessage(error));
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== loadingId),
+        { id: uid(), role: "assistant", text: "I couldn’t write the optimized prompt. Retry from below when you’re ready." },
       ]);
       setStage("chatting");
     }
+  }
+
+  function retryOptimization() {
+    if (!optimizationRetry || stage === "thinking") return;
+    void prepareOptimizedPrompt(optimizationRetry);
   }
 
   async function answerSurvey(messageId: string, answer: string) {
@@ -462,37 +564,29 @@ export function ChatPage() {
       await askSurveyQuestion(idea, revision, answers, nextIndex);
       return;
     }
-    const loadingId = uid();
-    setMessages((prev) => [...prev, { id: loadingId, role: "assistant", text: "Writing your optimized prompt…" }]);
-    setStage("thinking");
-    try {
-      const response = await fetch("/api/prompts/optimize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idea, orientation, answers, revision }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not optimize the prompt.");
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode." },
-        { id: uid(), role: "prompt", text: data.prompt },
-      ]);
-      setStage("prompt");
-    } catch (error) {
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: `I couldn’t write the optimized prompt: ${errorMessage(error)}` },
-      ]);
-      setStage("chatting");
+    if (!isOrientation(orientation)) {
+      setOptimizationError("Choose an image orientation before optimizing the prompt.");
+      setStage("orientation");
+      return;
     }
+    await prepareOptimizedPrompt({ idea, orientation, answers, revision });
   }
 
   async function approvePrompt(id: string) {
     // Generation is only started after explicit in-app approval; mark the
     // prompt first so the UI can show progress and prevent duplicate requests.
+    // A failed or partially failed call keeps only its failed model IDs for retry.
     const prompt = messages.find((m) => m.id === id && m.role === "prompt");
-    if (!prompt || prompt.role !== "prompt" || prompt.approved || stage !== "prompt") return;
+    const retry = generationRetry?.promptId === id ? generationRetry : null;
+    const retryingFromResults = stage === "results" && Boolean(retry);
+    if (
+      !prompt ||
+      prompt.role !== "prompt" ||
+      (prompt.approved && !retry) ||
+      (stage !== "prompt" && !retryingFromResults)
+    ) return;
+    const modelIds = retry?.modelIds ?? selectedModels.slice(0, 4);
+    const previousStage = stage;
     setMessages((prev) =>
       prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: true } : m))
     );
@@ -504,15 +598,18 @@ export function ChatPage() {
         body: JSON.stringify({
           prompt: prompt.text,
           orientation,
-          modelIds: selectedModels.slice(0, 4),
+          modelIds,
           source: "chat",
           sourceId: activeId,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Image generation failed.");
+      const failedModelIds = (data.errors ?? []).map((item: { modelId: string }) => item.modelId);
       setMessages((prev) => [
-        ...prev,
+        ...prev.map((m) =>
+          m.id === id && m.role === "prompt" ? { ...m, approved: failedModelIds.length === 0 } : m
+        ),
         {
           id: uid(),
           role: "images",
@@ -520,14 +617,19 @@ export function ChatPage() {
           urls: data.images.map((image: { url: string }) => image.url),
         },
         ...(data.errors?.length
-          ? [{ id: uid(), role: "assistant" as const, text: `Some models failed: ${data.errors.map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`).join("; ")}` }]
+          ? [{ id: uid(), role: "assistant" as const, alert: true, text: `Some models failed: ${data.errors.map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`).join("; ")}` }]
           : []),
         {
           id: uid(),
           role: "assistant",
-          text: "Want a revision? Tell me what to change — I may ask one or two more survey questions, then I’ll write a new prompt for you to approve.",
+          text: failedModelIds.length
+            ? "Some models could not generate an image. Retry the failed models above, or continue with a revision."
+            : "Want a revision? Tell me what to change — I may ask one or two more survey questions, then I’ll write a new prompt for you to approve.",
         },
       ]);
+      setGenerationRetry(
+        failedModelIds.length ? { promptId: id, modelIds: failedModelIds } : null
+      );
       setStage("results");
     } catch (error) {
       setMessages((prev) =>
@@ -535,9 +637,10 @@ export function ChatPage() {
       );
       setMessages((prev) => [
         ...prev,
-        { id: uid(), role: "assistant", text: `Image generation failed: ${errorMessage(error)}` },
+        { id: uid(), role: "assistant", alert: true, text: `Image generation failed: ${errorMessage(error)}` },
       ]);
-      setStage("prompt");
+      setGenerationRetry({ promptId: id, modelIds });
+      setStage(previousStage === "results" ? "results" : "prompt");
     }
   }
 
@@ -675,6 +778,9 @@ export function ChatPage() {
                 onApprove={approvePrompt}
                 answering={stage !== "survey"}
                 generating={stage === "generating"}
+                generationFailed={
+                  m.role === "prompt" && generationRetry?.promptId === m.id
+                }
               />
             ))}
           </div>
@@ -723,14 +829,19 @@ export function ChatPage() {
           <div className="mx-auto flex w-full max-w-[1000px] gap-2">
             <textarea
               value={composer}
-              onChange={(e) => setComposer(e.target.value)}
+              onChange={(e) => {
+                setComposer(e.target.value);
+                if (e.target.value.trim()) setComposerError("");
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   sendIdea();
                 }
               }}
-                 disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
+              disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
+              aria-invalid={Boolean(composerError)}
+              aria-describedby={composerError ? "composer-error" : undefined}
               placeholder={
                 stage === "orientation"
                   ? "Choose an orientation first"
@@ -739,17 +850,55 @@ export function ChatPage() {
                     : "What do you want an image of?"
               }
               rows={2}
-              className="min-h-[52px] flex-1 resize-none rounded-2xl border border-line bg-raised px-4 py-3 text-sm outline-none focus:border-indigo"
+              className={`min-h-[52px] flex-1 resize-none rounded-2xl border bg-raised px-4 py-3 text-sm outline-none focus:border-indigo ${
+                composerError ? "border-red-400" : "border-line"
+              }`}
             />
             <button
               onClick={sendIdea}
               className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
-              disabled={!composer.trim() || stage === "orientation" || stage === "thinking" || stage === "generating"}
+              disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
             >
-              <IconSend size={16} stroke={1.75} />
-              Send
+              {stage === "thinking" ? (
+                <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+              ) : (
+                <IconSend size={16} stroke={1.75} />
+              )}
+              {stage === "thinking" ? "Preparing…" : "Send"}
             </button>
           </div>
+          {(composerError || surveyError || optimizationError) && (
+            <div className="mx-auto mt-2 flex w-full max-w-[1000px] items-center justify-between gap-3 text-sm text-red-700">
+              <p
+                id={composerError ? "composer-error" : undefined}
+                role="alert"
+                className="min-w-0"
+              >
+                {composerError ||
+                  (surveyError
+                    ? `Survey preparation failed: ${surveyError}`
+                    : `Prompt optimization failed: ${optimizationError}`)}
+              </p>
+              {surveyRetry && (
+                <button
+                  onClick={retrySurvey}
+                  disabled={stage === "thinking"}
+                  className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 font-medium hover:bg-red-50 disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              )}
+              {optimizationRetry && (
+                <button
+                  onClick={retryOptimization}
+                  disabled={stage === "thinking"}
+                  className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 font-medium hover:bg-red-50 disabled:opacity-50"
+                >
+                  Retry prompt
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </main>
 
@@ -997,6 +1146,7 @@ function MessageBubble({
   onApprove,
   answering,
   generating,
+  generationFailed,
 }: {
   message: Message;
   aspect: string;
@@ -1006,6 +1156,7 @@ function MessageBubble({
   onApprove: (id: string) => void;
   answering: boolean;
   generating: boolean;
+  generationFailed: boolean;
 }) {
   if (message.role === "user") {
     return (
@@ -1016,7 +1167,10 @@ function MessageBubble({
   }
   if (message.role === "assistant") {
     return (
-      <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-line bg-raised px-4 py-3 text-sm leading-relaxed">
+      <div
+        role={message.alert ? "alert" : undefined}
+        className="max-w-[85%] rounded-2xl rounded-bl-md border border-line bg-raised px-4 py-3 text-sm leading-relaxed"
+      >
         {message.text}
       </div>
     );
@@ -1073,7 +1227,7 @@ function MessageBubble({
               className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm"
             >
               <IconCheck size={16} stroke={1.75} />
-              Approve & generate
+              {generationFailed ? "Retry generation" : "Approve & generate"}
             </button>
             <span className="self-center text-xs text-paper/50">Or ask for changes below</span>
           </div>
@@ -1105,6 +1259,10 @@ function uid() {
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Please try again.";
+}
+
+function isOrientation(value: unknown): value is Orientation {
+  return value === "square" || value === "landscape" || value === "portrait";
 }
 
 function displayUpdated(value: string) {

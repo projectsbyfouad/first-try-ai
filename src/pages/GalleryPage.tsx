@@ -4,10 +4,10 @@ import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 4;
 
-// The gallery uses offset-based batches so a large image history does not need
-// to be transferred before the user scrolls through the first page.
+// Load a small first page to make the pagination control visible even for a
+// short gallery; subsequent pages append so every generated image is reachable.
 export function GalleryPage() {
   const [images, setImages] = useState<GalleryImage[]>([]);
   const [total, setTotal] = useState(0);
@@ -53,7 +53,7 @@ export function GalleryPage() {
         <div>
           <h1 className="font-serif text-2xl md:text-3xl">Gallery</h1>
           <p className="text-[12px] text-ink-muted">
-            Newest first · images only · {total} generated
+            Newest first · images only · {total} generated · {images.length} loaded
           </p>
         </div>
       </div>
@@ -72,7 +72,7 @@ export function GalleryPage() {
               className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-paper hover:bg-ink/90"
             >
               <IconChevronDown size={16} stroke={1.75} />
-              {loading ? "Loading…" : "Load more"}
+              {loading ? "Loading…" : `Load more · ${total - images.length} remaining`}
             </button>
           </div>
         )}

@@ -42,7 +42,12 @@ export function ImageDetailModal({
         <aside className="flex w-full shrink-0 flex-col border-t border-line md:w-[34%] md:border-l md:border-t-0">
           <div className="flex items-center justify-between px-5 py-4">
             <span className="text-[11px] uppercase tracking-[0.16em] text-ink-muted">Details</span>
-            <button onClick={onClose} className="text-ink-muted hover:text-ink" aria-label="Close">
+            <button
+              onClick={onClose}
+              className="text-ink-muted hover:text-ink"
+              aria-label="Close image details"
+              title="Close image details"
+            >
               <IconX size={18} stroke={1.75} />
             </button>
           </div>

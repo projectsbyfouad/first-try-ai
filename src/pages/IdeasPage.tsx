@@ -128,6 +128,23 @@ export function IdeasPage() {
   );
   const detail = ALL_IMAGES.find((img) => img.id === detailId) ?? null;
 
+  function collectionCaption(imageId: string) {
+    // Show the image's full collection membership in both the collection view
+    // and picker so users can add it elsewhere without losing its context.
+    const titles = collections
+      .filter((collection) => collection.imageIds.includes(imageId))
+      .map((collection) => collection.title);
+    return titles.length ? `In collections: ${titles.join(", ")}` : "Not in a collection yet";
+  }
+
+  function openImagePicker() {
+    // Start with this collection's current assignments selected, while keeping
+    // optional destination collections clear for an intentional multi-add.
+    setPicked(new Set(active?.imageIds ?? []));
+    setAlsoTo(new Set());
+    setPickerOpen(true);
+  }
+
   function generateList(title: string, description: string, avoid: string[]) {
     // Mix topic-specific starters with title-derived fallbacks, then exclude
     // existing prompts to make regeneration feel distinct.
@@ -308,26 +325,38 @@ export function IdeasPage() {
             <div>
               <div className="flex items-center justify-between px-4 py-3">
                 <p className="text-sm text-ink-muted">
-                  Masonry matches the gallery. Add any generated image to one or more collections.
+                  Browse all generated images and add selected images to this collection. You can
+                  optionally add them to other collections too.
                 </p>
                 <button
-                  onClick={() => {
-                    setPicked(new Set(active?.imageIds ?? []));
-                    setAlsoTo(new Set());
-                    setPickerOpen(true);
-                  }}
+                  onClick={openImagePicker}
                   className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep"
+                  title="Browse generated images and add selected images to this collection"
                 >
                   <IconPhotoPlus size={16} stroke={1.75} />
                   Add images
                 </button>
               </div>
               {activeImages.length === 0 ? (
-                <p className="px-4 py-16 text-center text-sm text-ink-muted">
-                  No images in this collection yet.
-                </p>
+                <div className="px-4 py-16 text-center">
+                  <p className="text-sm text-ink-muted">
+                    This collection has no images yet. Browse generated images and select the ones
+                    you want to add.
+                  </p>
+                  <button
+                    onClick={openImagePicker}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep"
+                  >
+                    <IconPhotoPlus size={16} stroke={1.75} />
+                    Browse generated images
+                  </button>
+                </div>
               ) : (
-                <ImageMasonry images={activeImages} onSelect={setDetailId} />
+                <ImageMasonry
+                  images={activeImages}
+                  onSelect={setDetailId}
+                  captionForImage={(image) => collectionCaption(image.id)}
+                />
               )}
             </div>
           )}
@@ -397,7 +426,12 @@ export function IdeasPage() {
                 Select from all generations · {picked.size} selected
               </p>
             </div>
-            <button onClick={() => setPickerOpen(false)} className="text-ink-muted" aria-label="Close">
+            <button
+              onClick={() => setPickerOpen(false)}
+              className="text-ink-muted"
+              aria-label="Close image picker"
+              title="Close image picker"
+            >
               <IconX size={18} stroke={1.75} />
             </button>
           </div>
@@ -407,6 +441,7 @@ export function IdeasPage() {
               selectable
               selectedIds={picked}
               onSelect={togglePick}
+              captionForImage={(image) => collectionCaption(image.id)}
             />
           </div>
           <div className="border-t border-line px-4 py-3">
