@@ -6,11 +6,26 @@ import { saveGeneratedImage } from "./storage.ts";
 type SurveyAnswer = { question: string; answer: string };
 type Orientation = "square" | "landscape" | "portrait";
 
+const SURVEY_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    question: { type: "string" },
+    options: { type: "array", items: { type: "string" } },
+  },
+  required: ["question", "options"],
+};
+
+const PROMPT_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: { prompt: { type: "string" } },
+  required: ["prompt"],
+};
+
 function responseError(body: any, fallback: string) {
   return body?.error?.message ?? body?.message ?? fallback;
 }
 
-async function generateText(system: string, prompt: string, json = false) {
+async function generateText(system: string, prompt: string, jsonSchema?: Record<string, unknown>) {
   if (config.textProvider === "openai") {
     const response = await throttledFetch("openai", "https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -24,7 +39,7 @@ async function generateText(system: string, prompt: string, json = false) {
           { role: "system", content: system },
           { role: "user", content: prompt },
         ],
-        ...(json ? { response_format: { type: "json_object" } } : {}),
+        ...(jsonSchema ? { response_format: { type: "json_object" } } : {}),
         temperature: 0.7,
       }),
     });
@@ -35,23 +50,43 @@ async function generateText(system: string, prompt: string, json = false) {
 
   const response = await throttledFetch(
     "gemini",
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`,
+    "https://generativelanguage.googleapis.com/v1beta/interactions",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.geminiApiKey,
+        "Api-Revision": "2026-05-20",
+      },
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          ...(json ? { responseMimeType: "application/json" } : {}),
-        },
+        model: "gemini-3.8-flash",
+        input: prompt,
+        system_instruction: system,
+        store: false,
+        ...(jsonSchema
+          ? {
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: jsonSchema,
+              },
+            }
+          : {}),
       }),
     }
   );
   const body = await response.json();
   if (!response.ok) throw new Error(responseError(body, "Text generation failed"));
-  return body.candidates?.[0]?.content?.parts?.map((part: any) => part.text ?? "").join("").trim() ?? "";
+  const steps = body.steps ?? body.interaction?.steps ?? [];
+  const output =
+    body.output_text ??
+    steps
+      .filter((step: any) => step.type === "model_output")
+      .flatMap((step: any) => step.content ?? [])
+      .filter((part: any) => part.type === "text")
+      .map((part: any) => part.text ?? "")
+      .join("");
+  return typeof output === "string" ? output.trim() : "";
 }
 
 export async function createSurveyQuestion(input: {
@@ -65,7 +100,7 @@ export async function createSurveyQuestion(input: {
   const output = await generateText(
     "You are an art director helping someone specify an image. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys question and options (an array of three strings).",
     JSON.stringify(input),
-    true
+    SURVEY_RESPONSE_SCHEMA
   );
   const parsed = JSON.parse(output);
   if (
@@ -88,7 +123,7 @@ export async function optimizePrompt(input: {
   const output = await generateText(
     "You are an expert image-prompt writer. Produce one polished, concrete image-generation prompt. Preserve the user's exact core subject and requested scene; never substitute another subject or setting. Incorporate their survey answers and revision, add useful composition, lighting, style, and material details only where consistent, and do not mention the instructions. Return only JSON with a single string key named prompt.",
     JSON.stringify(input),
-    true
+    PROMPT_RESPONSE_SCHEMA
   );
   const parsed = JSON.parse(output);
   if (typeof parsed.prompt !== "string" || !parsed.prompt.trim()) {
