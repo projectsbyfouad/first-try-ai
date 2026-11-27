@@ -1,6 +1,6 @@
 import express from "express";
 import cors from "cors";
-import { createHmac, createHash, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, hasGemini, hasOpenai } from "./config.ts";
@@ -177,24 +177,141 @@ app.post("/api/images/generate", async (req, res) => {
   res.json({ images, errors });
 });
 
+app.get("/api/chats", async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, title, archived, updated_at
+       FROM chat_threads
+       ORDER BY updated_at DESC`
+    );
+    res.json({
+      threads: rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        archived: row.archived,
+        updated: row.updated_at,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not load chat history" });
+  }
+});
+
+app.post("/api/chats", async (req, res) => {
+  const id = randomUUID();
+  const surveyLength = Math.min(8, Math.max(3, Number(req.body?.surveyLength) || 5));
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO chat_threads (id, title, survey_length)
+       VALUES ($1, 'New chat', $2)
+       RETURNING id, title, archived, orientation, survey_length, idea, revision, messages, updated_at`,
+      [id, surveyLength]
+    );
+    const row = rows[0];
+    res.status(201).json({
+      id: row.id,
+      title: row.title,
+      archived: row.archived,
+      orientation: row.orientation,
+      surveyLength: row.survey_length,
+      idea: row.idea ?? "",
+      revision: row.revision ?? "",
+      messages: row.messages,
+      updated: row.updated_at,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not create a chat" });
+  }
+});
+
+app.get("/api/chats/:id", async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, title, archived, orientation, survey_length, idea, revision, messages, updated_at
+       FROM chat_threads WHERE id = $1`,
+      [req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: "Chat not found" });
+    const row = rows[0];
+    res.json({
+      id: row.id,
+      title: row.title,
+      archived: row.archived,
+      orientation: row.orientation,
+      surveyLength: row.survey_length,
+      idea: row.idea ?? "",
+      revision: row.revision ?? "",
+      messages: row.messages,
+      updated: row.updated_at,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not load this chat" });
+  }
+});
+
+app.put("/api/chats/:id", async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
+  const { title, archived, orientation, surveyLength, idea, revision, messages } = req.body ?? {};
+  if (typeof title !== "string" || !title.trim() || typeof archived !== "boolean" || !Array.isArray(messages)) {
+    return res.status(400).json({ error: "Invalid chat data" });
+  }
+  if (orientation !== null && !["square", "landscape", "portrait"].includes(orientation)) {
+    return res.status(400).json({ error: "Invalid orientation" });
+  }
+  try {
+    const { rows } = await pool.query(
+      `UPDATE chat_threads
+       SET title = $2, archived = $3, orientation = $4, survey_length = $5,
+           idea = $6, revision = $7, messages = $8::jsonb, updated_at = now()
+       WHERE id = $1
+       RETURNING updated_at`,
+      [
+        req.params.id,
+        title.trim(),
+        archived,
+        orientation,
+        Math.min(8, Math.max(3, Number(surveyLength) || 5)),
+        typeof idea === "string" ? idea : null,
+        typeof revision === "string" ? revision : null,
+        JSON.stringify(messages),
+      ]
+    );
+    if (!rows[0]) return res.status(404).json({ error: "Chat not found" });
+    res.json({ updated: rows[0].updated_at });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not save this chat" });
+  }
+});
+
 app.use("/files", express.static(filesRoot(), { fallthrough: false }));
 
 app.get("/api/images", async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 50, 50);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const { rows } = await pool.query(
-    `SELECT id, relative_path, mime_type, vendor, model, prompt, source, created_at
-     FROM images
-     ORDER BY created_at DESC
-     LIMIT $1 OFFSET $2`,
-    [limit, offset]
-  );
-  res.json({
-    images: rows.map((row) => ({
-      ...row,
-      url: `/files/${row.relative_path}`,
-    })),
-  });
+  try {
+    const [{ rows }, countResult] = await Promise.all([
+      pool.query(
+        `SELECT id, relative_path, mime_type, vendor, model, prompt, source, created_at
+         FROM images
+         ORDER BY created_at DESC
+         LIMIT $1 OFFSET $2`,
+        [limit, offset]
+      ),
+      pool.query("SELECT count(*)::int AS total FROM images"),
+    ]);
+    res.json({
+      total: countResult.rows[0].total,
+      images: rows.map((row) => ({
+        ...row,
+        modelId: row.model,
+        generatedAt: row.created_at,
+        url: `/files/${row.relative_path}`,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not load images" });
+  }
 });
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");

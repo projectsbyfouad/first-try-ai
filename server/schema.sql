@@ -18,9 +18,16 @@ CREATE TABLE IF NOT EXISTS chat_threads (
   archived boolean NOT NULL DEFAULT false,
   orientation text,
   survey_length integer NOT NULL DEFAULT 5,
+  idea text,
+  revision text,
+  messages jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS idea text;
+ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS revision text;
+ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS messages jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS expert_batches (
   id uuid PRIMARY KEY,

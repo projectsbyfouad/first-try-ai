@@ -54,6 +54,8 @@ export function ChatPage() {
   const [listOpen, setListOpen] = useState(false);
   const [listTab, setListTab] = useState<"active" | "archived">("active");
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
+  const [threadError, setThreadError] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
   const [orientation, setOrientation] = useState<Orientation | null>(null);
   const [surveyLength, setSurveyLength] = useState(5);
@@ -79,10 +81,47 @@ export function ChatPage() {
     });
   }, [models]);
 
+  useEffect(() => {
+    fetch("/api/chats")
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load chat history.");
+        setThreads(data.threads);
+      })
+      .catch((error) => setThreadError(errorMessage(error)));
+  }, []);
+
   const activeThread = threads.find((t) => t.id === activeId);
   const visibleThreads = threads.filter((t) =>
     listTab === "archived" ? t.archived : !t.archived
   );
+
+  useEffect(() => {
+    if (!activeId || loadedThreadId !== activeId || !activeThread) return;
+    const timeout = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/chats/${activeId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: activeThread.title,
+            archived: activeThread.archived,
+            orientation,
+            surveyLength,
+            idea,
+            revision,
+            messages,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not save this chat.");
+        setThreadError("");
+      } catch (error) {
+        setThreadError(errorMessage(error));
+      }
+    }, 250);
+    return () => window.clearTimeout(timeout);
+  }, [activeId, loadedThreadId, activeThread, orientation, surveyLength, idea, revision, messages]);
 
   const aspect = useMemo(() => {
     if (orientation === "landscape") return "aspect-[16/10]";
@@ -90,25 +129,83 @@ export function ChatPage() {
     return "aspect-square";
   }, [orientation]);
 
-  function startNewChat() {
-    const id = `t-${Date.now()}`;
-    const thread: Thread = {
-      id,
-      title: "New chat",
-      archived: false,
-      updated: "Just now",
-    };
-    setThreads((prev) => [thread, ...prev]);
-    setActiveId(id);
-    setMessages([]);
-    setOrientation(null);
-    setSurveyIndex(0);
-    setIdea("");
-    setRevision("");
-    setSurveyAnswers([]);
-    setStage("orientation");
-    setListOpen(false);
-    setComposer("");
+  async function startNewChat() {
+    setThreadError("");
+    setLoadedThreadId(null);
+    setStage("thinking");
+    try {
+      const response = await fetch("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ surveyLength }),
+      });
+      const thread = await response.json();
+      if (!response.ok) throw new Error(thread.error || "Could not create a chat.");
+      setThreads((prev) => [thread, ...prev]);
+      setActiveId(thread.id);
+      setLoadedThreadId(thread.id);
+      setMessages([]);
+      setOrientation(null);
+      setSurveyIndex(0);
+      setIdea("");
+      setRevision("");
+      setSurveyAnswers([]);
+      setStage("orientation");
+      setListOpen(false);
+      setComposer("");
+    } catch (error) {
+      setStage("idle");
+      setThreadError(errorMessage(error));
+    }
+  }
+
+  async function selectThread(threadId: string) {
+    setThreadError("");
+    setLoadedThreadId(null);
+    setStage("thinking");
+    try {
+      const response = await fetch(`/api/chats/${threadId}`);
+      const thread = await response.json();
+      if (!response.ok) throw new Error(thread.error || "Could not load this chat.");
+      const restoredMessages = (thread.messages ?? []) as Message[];
+      const answers = restoredMessages.flatMap((message) =>
+        message.role === "survey" && message.answered
+          ? [{ question: message.question, answer: message.answered }]
+          : []
+      );
+      const pendingSurvey = [...restoredMessages].reverse().find(
+        (message) => message.role === "survey" && !message.answered
+      );
+      const pendingPrompt = [...restoredMessages].reverse().find(
+        (message) => message.role === "prompt" && !message.approved
+      );
+      setThreads((prev) => prev.map((item) => item.id === thread.id ? { ...item, ...thread } : item));
+      setActiveId(thread.id);
+      setLoadedThreadId(thread.id);
+      setMessages(restoredMessages);
+      setOrientation(thread.orientation);
+      setSurveyLength(thread.surveyLength ?? 5);
+      setSurveyAnswers(answers);
+      setSurveyIndex(answers.length);
+      setIdea(thread.idea ?? "");
+      setRevision(thread.revision ?? "");
+      setComposer("");
+      setStage(
+        !thread.orientation
+          ? "orientation"
+          : pendingSurvey
+            ? "survey"
+            : pendingPrompt
+              ? "prompt"
+              : restoredMessages.some((message) => message.role === "images")
+                ? "results"
+                : "chatting"
+      );
+      setListOpen(false);
+    } catch (error) {
+      setStage("idle");
+      setThreadError(errorMessage(error));
+    }
   }
 
   function renameThread(id: string, title: string) {
@@ -325,17 +422,14 @@ export function ChatPage() {
             .map((t) => (
               <button
                 key={t.id}
-                onClick={() => {
-                  setActiveId(t.id);
-                  setStage(t.title === "New chat" ? "orientation" : "results");
-                }}
+                onClick={() => void selectThread(t.id)}
                 className={`mb-0.5 w-full rounded-xl px-3 py-2.5 text-left ${
                   t.id === activeId ? "bg-ink text-paper" : "hover:bg-paper-2"
                 }`}
               >
                 <div className="truncate text-[13px] font-medium">{t.title}</div>
                 <div className={`text-[11px] ${t.id === activeId ? "text-paper/60" : "text-ink-muted"}`}>
-                  {t.updated}
+                  {displayUpdated(t.updated)}
                 </div>
               </button>
             ))}
@@ -414,6 +508,11 @@ export function ChatPage() {
 
         <div className="relative min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-4 px-4 py-6">
+            {threadError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {threadError}
+              </p>
+            )}
             {stage === "idle" && !activeId && (
               <EmptyState
                 surveyLength={surveyLength}
@@ -564,14 +663,10 @@ export function ChatPage() {
                 >
                   <button
                     className="min-w-0 text-left"
-                    onClick={() => {
-                      setActiveId(t.id);
-                      setListOpen(false);
-                      setStage("chatting");
-                    }}
+                    onClick={() => void selectThread(t.id)}
                   >
                     <div className="truncate font-medium">{t.title}</div>
-                    <div className="text-[11px] text-ink-muted">{t.updated}</div>
+                    <div className="text-[11px] text-ink-muted">{displayUpdated(t.updated)}</div>
                   </button>
                   <button
                     onClick={() => archiveThread(t.id, !t.archived)}
@@ -790,4 +885,14 @@ function uid() {
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Please try again.";
+}
+
+function displayUpdated(value: string) {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return value;
+  const elapsed = Math.max(0, Date.now() - timestamp);
+  if (elapsed < 60_000) return "Just now";
+  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
+  return new Date(timestamp).toLocaleDateString();
 }
