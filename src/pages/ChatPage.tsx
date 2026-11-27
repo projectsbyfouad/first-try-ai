@@ -15,7 +15,7 @@ import {
 } from "@tabler/icons-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConfig } from "../config";
-import { DEFAULT_MODEL_IDS } from "../data/models";
+import { DEFAULT_MODEL_IDS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
 type Stage =

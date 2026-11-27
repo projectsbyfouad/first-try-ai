@@ -2,7 +2,7 @@ import { IconChevronDown } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
-import { ALL_IMAGES } from "../data/gallery";
+import { ALL_IMAGES } from "../catalog/gallery";
 
 const PAGE_SIZE = 50;
 

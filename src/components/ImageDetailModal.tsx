@@ -1,6 +1,6 @@
 import { IconX } from "@tabler/icons-react";
 import { useEffect } from "react";
-import { formatWhen, modelMeta, type GalleryImage } from "../data/gallery";
+import { formatWhen, modelMeta, type GalleryImage } from "../catalog/gallery";
 
 export function ImageDetailModal({
   image,

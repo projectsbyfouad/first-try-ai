@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { MODELS, type ModelId } from "./data/models";
+import { MODELS, type ModelId } from "./catalog/models";
 
 export type PublicModel = (typeof MODELS)[number];
 

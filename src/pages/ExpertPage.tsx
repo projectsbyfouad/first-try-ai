@@ -9,7 +9,7 @@ import {
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { useConfig } from "../config";
-import { DEFAULT_MODEL_IDS, MODELS } from "../data/models";
+import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 
 type ImageResult = {
   id: string;

@@ -1,5 +1,5 @@
 import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
-import type { GalleryImage } from "../data/gallery";
+import type { GalleryImage } from "../catalog/gallery";
 
 export function ImageMasonry({
   images,

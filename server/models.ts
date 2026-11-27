@@ -1,4 +1,4 @@
-/** API catalog — keep in sync with src/data/models.ts */
+/** API catalog — keep in sync with src/catalog/models.ts */
 export const IMAGE_MODELS = [
   {
     id: "gpt-image-2.6-flare",
