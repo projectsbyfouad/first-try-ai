@@ -84,17 +84,15 @@ app.post("/api/auth/logout", (_req, res) => {
 });
 
 app.use((req, res, next) => {
-  if (
-    !config.appPassword ||
-    req.path === "/health" ||
-    req.path === "/robots.txt" ||
-    req.path === "/api/auth/status" ||
-    req.path === "/api/auth/login" ||
-    req.path === "/api/auth/logout" ||
-    hasValidSession(req)
-  ) {
-    return next();
-  }
+  if (!config.appPassword || req.path === "/health" || req.path === "/robots.txt") return next();
+
+  // The public SPA shell and its assets must load so the client can render
+  // the password form. Keep all application data and generated files gated.
+  const protectedResource =
+    req.path.startsWith("/api/") ||
+    req.path === "/files" ||
+    req.path.startsWith("/files/");
+  if (!protectedResource || hasValidSession(req)) return next();
   if (req.path.startsWith("/api/")) return res.status(401).json({ error: "Authentication required." });
   return res.status(401).send("Authentication required.");
 });
