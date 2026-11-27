@@ -2,6 +2,8 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Theme tokens let components keep the same semantic utility classes in both
+   themes; only the variable values need to change when the palette is tuned. */
 @theme {
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
@@ -49,13 +51,32 @@ body {
 
 * {
   box-sizing: border-box;
+  /* Apply matching thin scrollbars to every nested scroll region, not only the
+     browser window, and let thumb contrast follow the active theme tokens. */
+  scrollbar-color: color-mix(in srgb, var(--ink-muted) 30%, transparent) transparent;
+  scrollbar-width: thin;
 }
 
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
+::-webkit-scrollbar-track {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
+  border: 2px solid transparent;
   border-radius: 99px;
+  background: color-mix(in srgb, var(--ink-muted) 30%, transparent);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink-muted) 55%, transparent);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
 }

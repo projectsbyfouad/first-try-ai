@@ -5,6 +5,8 @@ import App from "./App";
 import { ThemeProvider } from "./theme";
 import "./index.css";
 
+// Install global providers once at the application root: theme state is needed
+// by the shell, and routing must wrap every page and navigation link.
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>

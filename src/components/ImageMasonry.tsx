@@ -1,6 +1,8 @@
 import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
 import type { GalleryImage } from "../catalog/gallery";
 
+// Shared gallery grid for viewing images and selecting them into idea
+// collections; selection props are optional so read-only use stays simple.
 export function ImageMasonry({
   images,
   onSelect,

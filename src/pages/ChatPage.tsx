@@ -11,13 +11,17 @@ import {
   IconSend,
   IconSquare,
   IconSquareCheckFilled,
+  IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
+// The stage is the workflow state machine: it controls which answer,
+// generation, or prompt-approval actions are currently legal in the UI.
 type Stage =
   | "idle"
   | "orientation"
@@ -33,8 +37,11 @@ type Thread = {
   title: string;
   archived: boolean;
   updated: string;
+  imageCount?: number;
 };
 
+// Messages use a discriminated union so persisted chat history can restore
+// interactive surveys, approval prompts, and generated image groups.
 type Message =
   | { id: string; role: "user"; text: string }
   | { id: string; role: "assistant"; text: string }
@@ -50,6 +57,13 @@ type Message =
 
 export function ChatPage() {
   const { models } = useConfig();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const handledRouteRef = useRef("");
+  const conversationScrollRef = useRef<HTMLDivElement>(null);
+  // Keep server-backed thread summaries separate from the active conversation:
+  // the summary list powers navigation, while messages and workflow state are
+  // loaded only for the currently selected thread.
   const [threads, setThreads] = useState<Thread[]>([]);
   const [listOpen, setListOpen] = useState(false);
   const [listTab, setListTab] = useState<"active" | "archived">("active");
@@ -70,8 +84,13 @@ export function ChatPage() {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [showModels, setShowModels] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingThread, setDeletingThread] = useState(false);
 
   useEffect(() => {
+    // Reconcile defaults with the server's provider-filtered model catalog,
+    // preserving valid user selections and filling from the preferred models.
     const available = new Set<string>(models.map((m) => m.id));
     setSelectedModels((prev) => {
       const keep = prev.filter((id) => available.has(id));
@@ -82,6 +101,8 @@ export function ChatPage() {
   }, [models]);
 
   useEffect(() => {
+    // Load summaries once; opening a thread fetches its larger message history
+    // on demand so the initial sidebar request stays lightweight.
     fetch("/api/chats")
       .then(async (response) => {
         const data = await response.json();
@@ -91,6 +112,49 @@ export function ChatPage() {
       .catch((error) => setThreadError(errorMessage(error)));
   }, []);
 
+  useEffect(() => {
+    // Sidebar links encode navigation intent in the URL so chat links are
+    // bookmarkable and can be opened from any page. The ref prevents changes to
+    // the thread list from replaying the same selection or creating duplicates.
+    const params = new URLSearchParams(location.search);
+    const newChatKey = params.get("new");
+    if (newChatKey) {
+      const key = `new:${newChatKey}`;
+      if (handledRouteRef.current !== key) {
+        handledRouteRef.current = key;
+        void startNewChat();
+      }
+      return;
+    }
+
+    const threadId = params.get("thread");
+    const key = threadId ? `thread:${threadId}` : "";
+    if (
+      threadId &&
+      threads.some((thread) => thread.id === threadId) &&
+      handledRouteRef.current !== key
+    ) {
+      handledRouteRef.current = key;
+      void selectThread(threadId);
+    }
+  }, [location.search, threads]);
+
+  useEffect(() => {
+    // Let AppShell refresh its global recent list when local thread summaries
+    // change, without coupling shell state to this page's conversation state.
+    window.dispatchEvent(new Event("chats-updated"));
+  }, [threads]);
+
+  useEffect(() => {
+    // Keep the newest user or assistant activity visible as messages are
+    // appended, including async AI replies and generated image results.
+    const conversation = conversationScrollRef.current;
+    conversation?.scrollTo({
+      top: conversation.scrollHeight,
+      behavior: "smooth",
+    });
+  }, [messages]);
+
   const activeThread = threads.find((t) => t.id === activeId);
   const visibleThreads = threads.filter((t) =>
     listTab === "archived" ? t.archived : !t.archived
@@ -98,6 +162,9 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!activeId || loadedThreadId !== activeId || !activeThread) return;
+    // Debounce autosaves because each answer/message can update several fields.
+    // The loadedThreadId guard prevents a partially restored conversation from
+    // overwriting server data while its fetch is still in flight.
     const timeout = window.setTimeout(async () => {
       try {
         const response = await fetch(`/api/chats/${activeId}`, {
@@ -116,6 +183,7 @@ export function ChatPage() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not save this chat.");
         setThreadError("");
+        window.dispatchEvent(new Event("chats-updated"));
       } catch (error) {
         setThreadError(errorMessage(error));
       }
@@ -130,6 +198,8 @@ export function ChatPage() {
   }, [orientation]);
 
   async function startNewChat() {
+    // Create the server record first so every subsequent image can be linked
+    // back to a durable thread ID; then reset all transient workflow state.
     setThreadError("");
     setLoadedThreadId(null);
     setStage("thinking");
@@ -160,6 +230,8 @@ export function ChatPage() {
   }
 
   async function selectThread(threadId: string) {
+    // Restore both persisted messages and derived workflow state. Deriving the
+    // current stage from unanswered surveys/prompts lets users resume midway.
     setThreadError("");
     setLoadedThreadId(null);
     setStage("thinking");
@@ -209,11 +281,48 @@ export function ChatPage() {
   }
 
   function renameThread(id: string, title: string) {
+    // Renames are optimistic: autosave persists the updated summary shortly
+    // after this state change, keeping the title responsive while typing.
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }
 
   function archiveThread(id: string, archived: boolean) {
+    // Archive state stays in the same autosave path as other thread metadata,
+    // and archived chats remain available in the All Threads drawer.
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived } : t)));
+  }
+
+  async function deleteThread(id: string, deleteImages: boolean) {
+    // The modal supplies the user's explicit image-retention choice; the server
+    // applies it transactionally before this page removes the thread locally.
+    setDeletingThread(true);
+    setDeleteError("");
+    try {
+      const response = await fetch(
+        `/api/chats/${id}?deleteImages=${deleteImages}`,
+        { method: "DELETE" }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not delete this chat.");
+      setThreads((prev) => prev.filter((thread) => thread.id !== id));
+      if (activeId === id) {
+        setActiveId(null);
+        setLoadedThreadId(null);
+        setMessages([]);
+        setOrientation(null);
+        setIdea("");
+        setRevision("");
+        setStage("idle");
+        handledRouteRef.current = "";
+        navigate("/chat", { replace: true });
+      }
+      setDeleteTarget(null);
+      window.dispatchEvent(new Event("chats-updated"));
+    } catch (error) {
+      setDeleteError(errorMessage(error));
+    } finally {
+      setDeletingThread(false);
+    }
   }
 
   function toggleModel(id: string) {
@@ -225,6 +334,9 @@ export function ChatPage() {
   }
 
   async function sendIdea() {
+    // Route the composer text according to workflow stage: it starts a survey
+    // or becomes a revision, while survey answers and prompt approval use their
+    // dedicated controls below.
     const text = composer.trim();
     if (!text || stage === "orientation" || stage === "thinking" || stage === "generating") return;
     const userMsg: Message = { id: uid(), role: "user", text };
@@ -263,6 +375,8 @@ export function ChatPage() {
     answers: { question: string; answer: string }[],
     index: number
   ) {
+    // Insert a temporary assistant message so the user gets immediate feedback
+    // while the selected text provider prepares a context-aware question.
     const loadingId = uid();
     setMessages((prev) => [
       ...prev,
@@ -303,6 +417,8 @@ export function ChatPage() {
   }
 
   async function answerSurvey(messageId: string, answer: string) {
+    // Record the answer before asking for the next question. At the configured
+    // final question, replace the survey loop with a prompt awaiting approval.
     const survey = messages.find((m) => m.id === messageId && m.role === "survey");
     if (!survey || survey.role !== "survey" || survey.answered || stage !== "survey") return;
     setMessages((prev) =>
@@ -344,6 +460,8 @@ export function ChatPage() {
   }
 
   async function approvePrompt(id: string) {
+    // Generation is only started after explicit in-app approval; mark the
+    // prompt first so the UI can show progress and prevent duplicate requests.
     const prompt = messages.find((m) => m.id === id && m.role === "prompt");
     if (!prompt || prompt.role !== "prompt" || prompt.approved || stage !== "prompt") return;
     setMessages((prev) =>
@@ -396,46 +514,6 @@ export function ChatPage() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <aside className="hidden w-[260px] shrink-0 flex-col border-r border-line bg-raised/40 lg:flex">
-        <div className="flex items-center gap-2 p-3">
-          <button
-            onClick={startNewChat}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo px-3 py-2 text-sm font-medium text-white hover:bg-indigo-deep"
-          >
-            <IconPlus size={16} stroke={1.75} />
-            New chat
-          </button>
-          <button
-            onClick={() => setListOpen(true)}
-            className="rounded-xl border border-line bg-raised p-2 text-ink-muted hover:text-ink"
-            aria-label="All threads"
-          >
-            <IconList size={18} stroke={1.75} />
-          </button>
-        </div>
-        <div className="px-3 pb-2 text-[11px] uppercase tracking-[0.14em] text-ink-muted">
-          Recent
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-          {threads
-            .filter((t) => !t.archived)
-            .map((t) => (
-              <button
-                key={t.id}
-                onClick={() => void selectThread(t.id)}
-                className={`mb-0.5 w-full rounded-xl px-3 py-2.5 text-left ${
-                  t.id === activeId ? "bg-ink text-paper" : "hover:bg-paper-2"
-                }`}
-              >
-                <div className="truncate text-[13px] font-medium">{t.title}</div>
-                <div className={`text-[11px] ${t.id === activeId ? "text-paper/60" : "text-ink-muted"}`}>
-                  {displayUpdated(t.updated)}
-                </div>
-              </button>
-            ))}
-        </div>
-      </aside>
-
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div className="min-w-0">
@@ -477,8 +555,15 @@ export function ChatPage() {
           </div>
           <div className="flex items-center gap-2">
             <button
+              onClick={() => void startNewChat()}
+              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs md:hidden"
+            >
+              <IconPlus size={14} stroke={1.75} />
+              New
+            </button>
+            <button
               onClick={() => setListOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
+              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs"
             >
               <IconList size={14} stroke={1.75} />
               Threads
@@ -496,6 +581,18 @@ export function ChatPage() {
                 {activeThread.archived ? "Unarchive" : "Archive"}
               </button>
             )}
+            {activeThread && (
+              <button
+                onClick={() => {
+                  setDeleteError("");
+                  setDeleteTarget(activeThread);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
+              >
+                <IconTrash size={14} stroke={1.75} />
+                Delete
+              </button>
+            )}
             <button
               onClick={() => setShowModels((v) => !v)}
               className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-paper"
@@ -506,7 +603,7 @@ export function ChatPage() {
           </div>
         </div>
 
-        <div className="relative min-h-0 flex-1 overflow-y-auto">
+        <div ref={conversationScrollRef} className="relative min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-4 px-4 py-6">
             {threadError && (
               <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -627,6 +724,8 @@ export function ChatPage() {
         </div>
       </main>
 
+      {/* Keep the complete active/archive manager in a drawer so the global
+          sidebar can stay focused on the 10 most recent active chats. */}
       {listOpen && (
         <div className="fixed inset-0 z-20 flex bg-ink/30" onClick={() => setListOpen(false)}>
           <div
@@ -679,10 +778,102 @@ export function ChatPage() {
                     )}
                     {t.archived ? "Restore" : "Archive"}
                   </button>
+                  <button
+                    onClick={() => {
+                      setDeleteError("");
+                      setDeleteTarget(t);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs text-red-600"
+                    aria-label={`Delete ${t.title}`}
+                  >
+                    <IconTrash size={14} stroke={1.75} />
+                    Delete
+                  </button>
                 </div>
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* This in-app confirmation makes the image-retention choice explicit;
+          no browser-native confirmation can explain the consequences clearly. */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-30 flex items-center justify-center bg-ink/50 p-4"
+          onClick={() => {
+            if (!deletingThread) {
+              setDeleteTarget(null);
+              setDeleteError("");
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-thread-title"
+            className="w-full max-w-md rounded-3xl border border-line bg-paper p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="delete-thread-title" className="font-serif text-2xl">
+              Delete “{deleteTarget.title}”?
+            </h2>
+            {deleteTarget.imageCount ? (
+              <>
+                <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+                  This chat has {deleteTarget.imageCount} {deleteTarget.imageCount === 1 ? "image" : "images"} in your gallery. Choose whether to keep them.
+                </p>
+                <div className="mt-6 grid gap-2 sm:grid-cols-2">
+                  <button
+                    disabled={deletingThread}
+                    onClick={() => void deleteThread(deleteTarget.id, false)}
+                    className="rounded-xl border border-line px-4 py-2.5 text-sm font-medium hover:bg-paper-2 disabled:opacity-50"
+                  >
+                    Delete chat, keep images
+                  </button>
+                  <button
+                    disabled={deletingThread}
+                    onClick={() => void deleteThread(deleteTarget.id, true)}
+                    className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {deletingThread ? "Deleting…" : "Delete chat + images"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="mt-2 text-sm text-ink-muted">
+                  This chat has no generated images. This action can’t be undone.
+                </p>
+                <div className="mt-6 flex justify-end">
+                  <button
+                    disabled={deletingThread}
+                    onClick={() => void deleteThread(deleteTarget.id, false)}
+                    className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {deletingThread ? "Deleting…" : "Delete chat"}
+                  </button>
+                </div>
+              </>
+            )}
+            {deleteError && (
+              <p role="alert" className="mt-3 text-sm text-red-600">
+                {deleteError}
+              </p>
+            )}
+            <div className="mt-3 flex justify-end">
+              <button
+                disabled={deletingThread}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError("");
+                }}
+                className="rounded-xl px-4 py-2 text-sm text-ink-muted hover:bg-paper-2 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </div>

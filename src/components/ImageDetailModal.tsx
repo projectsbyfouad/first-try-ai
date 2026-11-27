@@ -10,6 +10,8 @@ export function ImageDetailModal({
   onClose: () => void;
 }) {
   useEffect(() => {
+    // Support keyboard dismissal in addition to backdrop and close-button
+    // clicks; remove the global listener as soon as this detail view closes.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -19,6 +21,8 @@ export function ImageDetailModal({
 
   const meta = modelMeta(image.modelId);
 
+  // The backdrop closes the modal, while stopping propagation on the panel
+  // keeps clicks on the image and metadata from dismissing it accidentally.
   return (
     <div
       className="fixed inset-0 z-30 flex items-stretch bg-ink/50 p-0 md:items-center md:p-6"

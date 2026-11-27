@@ -1,3 +1,5 @@
+// Shared UI catalog. Keep IDs, providers, and API IDs aligned with
+// server/models.ts; availability is filtered by the server at runtime.
 export const MODELS = [
   {
     id: "gpt-image-2.6-flare",

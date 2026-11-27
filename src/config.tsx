@@ -9,6 +9,8 @@ export type AppConfig = {
   models: PublicModel[];
 };
 
+// A usable fallback lets local previews render before the API responds. The
+// provider replaces it with server-filtered models when configuration is ready.
 const fallback: AppConfig = {
   textProvider: "google",
   vendors: { openai: true, google: true },
@@ -24,6 +26,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     fetch("/api/config")
       .then((res) => (res.ok ? res.json() : Promise.reject()))
       .then((data: AppConfig) => {
+        // Treat the server as authoritative for available vendors, but map its
+        // response back onto the local catalog so pages use trusted UI metadata.
         const ids = new Set(MODELS.map((m) => m.id));
         setValue({
           textProvider: data.textProvider === "openai" ? "openai" : "google",
@@ -37,7 +41,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
         });
       })
       .catch(() => {
-        /* keep fallback for UI-only preview */
+        // Keep the fallback for UI-only previews or temporary API outages.
       });
   }, []);
 
@@ -45,5 +49,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 }
 
 export function useConfig() {
+  // Centralizing this lookup keeps every page in sync with configured providers.
   return useContext(ConfigContext);
 }

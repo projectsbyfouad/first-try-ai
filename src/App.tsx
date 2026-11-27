@@ -7,11 +7,14 @@ import { ExpertPage } from "./pages/ExpertPage";
 import { GalleryPage } from "./pages/GalleryPage";
 import { IdeasPage } from "./pages/IdeasPage";
 
+// Keep shared authentication and server-config state above the route tree so
+// every page gets the same access gate and model/vendor configuration.
 export default function App() {
   return (
     <AuthGate>
       <ConfigProvider>
         <Routes>
+          {/* AppShell owns navigation and settings; Outlet renders one active page inside it. */}
           <Route element={<AppShell />}>
             <Route path="/" element={<Navigate to="/chat" replace />} />
             <Route path="/chat" element={<ChatPage />} />

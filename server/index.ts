@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { createHmac, createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, hasGemini, hasOpenai } from "./config.ts";
@@ -11,6 +12,8 @@ import { ensureVolume, filesRoot } from "./storage.ts";
 import { createSurveyQuestion, generateImage, optimizePrompt } from "./ai.ts";
 
 const app = express();
+// Express trusts the hosting proxy for client IP/protocol information, parses
+// JSON request bodies once, and marks every response as non-indexable.
 app.set("trust proxy", 1);
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
@@ -22,11 +25,15 @@ app.use((_req, res, next) => {
 const SESSION_COOKIE = "first_try_session";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
+// Sign only the issue timestamp; verification can be stateless while still
+// rejecting altered cookies using a constant-time comparison.
 function sessionSignature(timestamp: string) {
   return createHmac("sha256", config.appPassword).update(timestamp).digest("hex");
 }
 
 function hasValidSession(req: express.Request) {
+  // With no configured password, treat the app as intentionally public.
+  // Otherwise validate cookie shape, age, and signature before allowing access.
   if (!config.appPassword) return true;
   const cookieHeader = req.headers.cookie ?? "";
   const cookie = cookieHeader
@@ -51,6 +58,8 @@ function hasValidSession(req: express.Request) {
 }
 
 function setSessionCookie(res: express.Response, value: string, maxAge: number) {
+  // Restrict the session to same-site HTTP requests and JavaScript-inaccessible
+  // cookies; production deployments additionally require HTTPS.
   const secure = process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT !== undefined;
   res.cookie(SESSION_COOKIE, value, {
     httpOnly: true,
@@ -98,6 +107,8 @@ app.use((req, res, next) => {
 });
 
 app.get("/health", async (_req, res) => {
+  // Require all stateful dependencies to answer before reporting healthy;
+  // Railway uses this route to avoid routing traffic to a partially ready app.
   try {
     await pingDb();
     await pingRedis();
@@ -119,6 +130,8 @@ app.get("/health", async (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
+  // Return public capability metadata only: API keys never leave the server,
+  // and unavailable provider models are omitted so the UI cannot select them.
   const models = IMAGE_MODELS.filter((m) =>
     m.provider === "openai" ? hasOpenai : hasGemini
   ).map(({ id, vendor, name, apiId, quality, provider }) => ({
@@ -138,6 +151,8 @@ app.get("/api/config", (_req, res) => {
 });
 
 app.post("/api/chat/survey", async (req, res) => {
+  // Validate client-controlled workflow data before passing it to the model;
+  // provider-specific response validation lives in server/ai.ts.
   try {
     const { idea, orientation, answers, questionNumber, totalQuestions, revision } = req.body ?? {};
     if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
@@ -150,6 +165,8 @@ app.post("/api/chat/survey", async (req, res) => {
 });
 
 app.post("/api/prompts/optimize", async (req, res) => {
+  // Keep prompt optimization separate from image generation so users can
+  // inspect and approve the resulting prompt in the client first.
   try {
     const { idea, orientation, answers, revision } = req.body ?? {};
     if (typeof idea !== "string" || !idea.trim()) return res.status(400).json({ error: "An image idea is required" });
@@ -162,6 +179,8 @@ app.post("/api/prompts/optimize", async (req, res) => {
 });
 
 app.post("/api/images/generate", async (req, res) => {
+  // Run selected models concurrently, but return partial successes so one
+  // provider failure does not discard images produced by the others.
   const { prompt, orientation, modelIds, source = "chat", sourceId } = req.body ?? {};
   if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "A prompt is required" });
   if (!["square", "landscape", "portrait"].includes(orientation)) return res.status(400).json({ error: "Invalid orientation" });
@@ -178,9 +197,13 @@ app.post("/api/images/generate", async (req, res) => {
 });
 
 app.get("/api/chats", async (_req, res) => {
+  // Return lightweight summaries in recency order; the correlated count lets
+  // the delete confirmation explain whether gallery images will be affected.
   try {
     const { rows } = await pool.query(
-      `SELECT id, title, archived, updated_at
+      `SELECT chat_threads.id, title, archived, updated_at,
+              (SELECT count(*)::int FROM images
+               WHERE source = 'chat' AND source_id = chat_threads.id::text) AS image_count
        FROM chat_threads
        ORDER BY updated_at DESC`
     );
@@ -190,6 +213,7 @@ app.get("/api/chats", async (_req, res) => {
         title: row.title,
         archived: row.archived,
         updated: row.updated_at,
+        imageCount: row.image_count,
       })),
     });
   } catch (err) {
@@ -198,6 +222,8 @@ app.get("/api/chats", async (_req, res) => {
 });
 
 app.post("/api/chats", async (req, res) => {
+  // Create the thread before the conversation starts so generated images can
+  // store this ID as their source and support later keep/delete decisions.
   const id = randomUUID();
   const surveyLength = Math.min(8, Math.max(3, Number(req.body?.surveyLength) || 5));
   try {
@@ -225,6 +251,8 @@ app.post("/api/chats", async (req, res) => {
 });
 
 app.get("/api/chats/:id", async (req, res) => {
+  // Thread IDs are UUIDs, and rejecting malformed IDs here avoids unnecessary
+  // database work and keeps all chat endpoints consistent.
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
   try {
     const { rows } = await pool.query(
@@ -251,6 +279,8 @@ app.get("/api/chats/:id", async (req, res) => {
 });
 
 app.put("/api/chats/:id", async (req, res) => {
+  // The client autosaves the complete conversation snapshot; validate its
+  // shape before replacing persisted workflow state.
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
   const { title, archived, orientation, surveyLength, idea, revision, messages } = req.body ?? {};
   if (typeof title !== "string" || !title.trim() || typeof archived !== "boolean" || !Array.isArray(messages)) {
@@ -284,9 +314,66 @@ app.put("/api/chats/:id", async (req, res) => {
   }
 });
 
+app.delete("/api/chats/:id", async (req, res) => {
+  // The query flag comes from the in-app delete dialog. By default, deleting a
+  // thread leaves its images in the gallery; only an explicit true removes
+  // image records and their files as well.
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
+  const deleteImages = req.query.deleteImages === "true";
+  const client = await pool.connect();
+  let imagePaths: string[] = [];
+
+  try {
+    // Lock the chat and any images being removed in one transaction so a
+    // concurrent request cannot leave gallery metadata half-deleted.
+    await client.query("BEGIN");
+    const thread = await client.query("SELECT id FROM chat_threads WHERE id = $1 FOR UPDATE", [req.params.id]);
+    if (!thread.rows[0]) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Chat not found" });
+    }
+
+    if (deleteImages) {
+      const images = await client.query(
+        "SELECT relative_path FROM images WHERE source = 'chat' AND source_id = $1 FOR UPDATE",
+        [req.params.id]
+      );
+      imagePaths = images.rows.map((row) => row.relative_path);
+      await client.query(
+        "DELETE FROM images WHERE source = 'chat' AND source_id = $1",
+        [req.params.id]
+      );
+    }
+
+    await client.query("DELETE FROM chat_threads WHERE id = $1", [req.params.id]);
+    await client.query("COMMIT");
+
+    // Commit database changes before unlinking files: filesystem operations
+    // cannot participate in the SQL transaction, so failed unlinks are safe
+    // orphans rather than rows that point at missing files.
+    const volume = path.resolve(filesRoot());
+    await Promise.allSettled(
+      imagePaths.map((relativePath) => {
+        const filePath = path.resolve(volume, relativePath);
+        const relativeToVolume = path.relative(volume, filePath);
+        if (relativeToVolume.startsWith("..") || path.isAbsolute(relativeToVolume)) return Promise.resolve();
+        return unlink(filePath);
+      })
+    );
+    return res.json({ deletedImages: imagePaths.length });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    return res.status(500).json({ error: err instanceof Error ? err.message : "Could not delete this chat" });
+  } finally {
+    client.release();
+  }
+});
+
 app.use("/files", express.static(filesRoot(), { fallthrough: false }));
 
 app.get("/api/images", async (req, res) => {
+  // Gallery pagination uses matching limit/offset and total queries so the UI
+  // can show a stable "load more" affordance.
   const limit = Math.min(Number(req.query.limit) || 50, 50);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
   try {
@@ -315,6 +402,7 @@ app.get("/api/images", async (req, res) => {
 });
 
 const clientDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
+// Serve static assets first, then hand client-side routes back to the SPA.
 app.use(express.static(clientDir));
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
@@ -322,6 +410,8 @@ app.use((req, res, next) => {
 });
 
 async function start() {
+  // Fail fast on missing infrastructure or provider credentials rather than
+  // accepting traffic that cannot persist chats or complete generation flows.
   if (!config.databaseUrl) throw new Error("DATABASE_URL is required");
   if (!config.redisUrl) throw new Error("REDIS_URL is required");
 
@@ -335,6 +425,7 @@ async function start() {
     throw new Error("Set OPENAI_API_KEY and/or GEMINI_API_KEY for image generation");
   }
 
+  // Prepare persistent storage and schema before listening for requests.
   await ensureVolume();
   await migrate();
 

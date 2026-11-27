@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 type AuthStatus = { protected: boolean; authenticated: boolean };
 
+// Query auth status before exposing app routes. When the deployment has no
+// password configured, the server reports an authenticated session directly.
 export function AuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [password, setPassword] = useState("");
@@ -9,6 +11,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    // The server owns the auth decision and cookie validation; the client only
+    // displays the login form or the application based on that response.
     fetch("/api/auth/status")
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not check password protection.");
@@ -20,6 +24,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!password || submitting) return;
+    // Keep duplicate submits from racing and clear stale errors before trying
+    // again; the HTTP-only session cookie is set by the server on success.
     setSubmitting(true);
     setError("");
     try {

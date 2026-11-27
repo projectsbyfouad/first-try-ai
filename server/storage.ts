@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { config } from "./config.ts";
 import { pool } from "./db.ts";
 
+// The volume contains durable binary files; metadata remains in Postgres so
+// gallery queries can paginate without scanning the filesystem.
 export async function ensureVolume() {
   await mkdir(path.join(config.volumePath, "images"), { recursive: true });
 }
@@ -21,6 +23,9 @@ export async function saveGeneratedImage(input: {
   source?: string;
   sourceId?: string;
 }) {
+  // Use opaque filenames and keep provider output bytes unchanged. Store the
+  // database row alongside the relative path so deletion and serving can use
+  // the same canonical file location.
   const id = randomUUID();
   const ext = input.mimeType.includes("webp")
     ? "webp"

@@ -21,6 +21,8 @@ type Collection = {
   imageIds: string[];
 };
 
+// These banks provide deterministic local starter ideas. A real generator can
+// replace them later without changing the collection and picker UI contracts.
 const DINOSAUR_BANK = [
   "A triceratops grazing in a field",
   "A young velociraptor splashing through a creek",
@@ -62,6 +64,8 @@ const HARBOR_BANK = [
 ];
 
 function pickTwenty(bank: string[], avoid: string[]) {
+  // Prefer unseen prompts while still returning a complete 20-item list when
+  // the source bank is too small to provide twenty unique choices.
   const unused = bank.filter((p) => !avoid.includes(p));
   const pool = unused.length >= 20 ? unused : [...unused, ...bank.filter((p) => avoid.includes(p))];
   return pool.slice(0, 20);
@@ -90,6 +94,8 @@ const SEED: Collection[] = [
 ];
 
 function bankFor(title: string, description: string) {
+  // Use lightweight topic matching to give new collections relevant examples
+  // without adding a provider request to this local starter-ideas feature.
   const hay = `${title} ${description}`.toLowerCase();
   if (hay.includes("dino")) return DINOSAUR_BANK;
   if (hay.includes("harbor") || hay.includes("boat")) return HARBOR_BANK;
@@ -101,6 +107,8 @@ function uid() {
 }
 
 export function IdeasPage() {
+  // Collection, prompt, and image assignments are local page state; selected
+  // image IDs are kept in Sets so repeated toggles stay unique and inexpensive.
   const [collections, setCollections] = useState<Collection[]>(SEED);
   const [activeId, setActiveId] = useState(SEED[0].id);
   const [tab, setTab] = useState<"prompts" | "images">("prompts");
@@ -121,6 +129,8 @@ export function IdeasPage() {
   const detail = ALL_IMAGES.find((img) => img.id === detailId) ?? null;
 
   function generateList(title: string, description: string, avoid: string[]) {
+    // Mix topic-specific starters with title-derived fallbacks, then exclude
+    // existing prompts to make regeneration feel distinct.
     const bank = bankFor(title, description);
     const extra = Array.from({ length: 20 }, (_, i) => {
       const subject = title.trim() || "scene";
@@ -130,6 +140,8 @@ export function IdeasPage() {
   }
 
   function createCollection() {
+    // Simulate the asynchronous generation step so loading UI and interaction
+    // timing match the provider-backed behavior this page is designed for.
     const title = newTitle.trim();
     if (!title) return;
     setBusy(true);
@@ -152,6 +164,8 @@ export function IdeasPage() {
   }
 
   function regenerate() {
+    // Pass the current prompts as exclusions so the next list does not simply
+    // repeat the collection's existing suggestions.
     if (!active) return;
     setBusy(true);
     window.setTimeout(() => {
@@ -173,6 +187,8 @@ export function IdeasPage() {
   }
 
   function applyPicker() {
+    // Apply selected images to the current collection and any optional targets
+    // in one state update, avoiding duplicate IDs in each collection.
     if (!active || picked.size === 0) return;
     const ids = [...picked];
     const targets = new Set([active.id, ...alsoTo]);
@@ -318,6 +334,8 @@ export function IdeasPage() {
         </div>
       </main>
 
+      {/* Keep collection creation in an app-styled form rather than using a
+          browser prompt, so title and optional context can be explained. */}
       {creating && (
         <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/40 p-4" onClick={() => setCreating(false)}>
           <form
@@ -368,6 +386,8 @@ export function IdeasPage() {
         </div>
       )}
 
+      {/* The full-screen picker gives the masonry grid room while the footer
+          keeps multi-collection assignment actions available. */}
       {pickerOpen && active && (
         <div className="fixed inset-0 z-20 flex flex-col bg-paper">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">

@@ -6,10 +6,14 @@ import { withThrottle, type Provider } from "./throttle.ts";
  * so a burst of image/text jobs cannot exceed the configured RPM.
  */
 export function throttledFetch(provider: Provider, url: string, init?: RequestInit) {
+  // Keep all external text and image traffic behind one throttle boundary;
+  // callers should not invoke fetch directly for provider APIs.
   return withThrottle(provider, () => fetch(url, init));
 }
 
 export function openaiImageBody(modelId: string, prompt: string, size: string) {
+  // Validate provider ownership before building a request, which prevents a
+  // Gemini model ID from silently reaching OpenAI's endpoint.
   const model = getImageModel(modelId);
   if (!model || model.provider !== "openai") {
     throw new Error(`Unknown OpenAI image model: ${modelId}`);
@@ -24,6 +28,7 @@ export function openaiImageBody(modelId: string, prompt: string, size: string) {
 }
 
 export function geminiImageModel(modelId: string) {
+  // Translate the app-facing ID only after confirming this is a Gemini model.
   const model = getImageModel(modelId);
   if (!model || model.provider !== "gemini") {
     throw new Error(`Unknown Gemini image model: ${modelId}`);

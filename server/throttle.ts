@@ -3,6 +3,8 @@ import { redis } from "./redis.ts";
 
 export type Provider = keyof typeof config.rates;
 
+// Redis returns a delay rather than holding a server-side lock; sleeping here
+// lets concurrent requests retry fairly without blocking the event loop.
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -21,6 +23,8 @@ export async function waitForSlot(provider: Provider) {
     const windowStart = now - windowSec * 1000;
     const member = `${now}:${Math.random().toString(36).slice(2)}`;
 
+    // Lua performs expiry, count, and insertion atomically so separate server
+    // workers cannot all claim the same final slot in a minute window.
     const allowed = await redis.eval(
       `
       local key = KEYS[1]
@@ -62,6 +66,8 @@ export async function waitForSlot(provider: Provider) {
 }
 
 export async function withThrottle<T>(provider: Provider, fn: () => Promise<T>) {
+  // Reserve capacity before invoking the provider, keeping pacing logic out of
+  // generation code and guaranteeing the same policy for every API call.
   await waitForSlot(provider);
   return fn();
 }

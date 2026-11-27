@@ -1,3 +1,6 @@
+-- Image metadata points to durable files in the mounted volume; source/source_id
+-- associate generated assets with their originating chat without tying gallery
+-- retention to chat-row lifetime.
 CREATE TABLE IF NOT EXISTS images (
   id uuid PRIMARY KEY,
   relative_path text NOT NULL,
@@ -10,8 +13,11 @@ CREATE TABLE IF NOT EXISTS images (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Gallery requests sort newest-first, so this index supports that access path.
 CREATE INDEX IF NOT EXISTS images_created_at_idx ON images (created_at DESC);
 
+-- A thread stores its complete resumable workflow as JSON plus the fields used
+-- for list display and autosave. Images reference the thread through source_id.
 CREATE TABLE IF NOT EXISTS chat_threads (
   id uuid PRIMARY KEY,
   title text NOT NULL,
@@ -25,6 +31,8 @@ CREATE TABLE IF NOT EXISTS chat_threads (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Idempotent additions allow existing deployments to gain chat workflow fields
+-- without dropping conversation data or requiring a separate migration runner.
 ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS idea text;
 ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS revision text;
 ALTER TABLE chat_threads ADD COLUMN IF NOT EXISTS messages jsonb NOT NULL DEFAULT '[]'::jsonb;
@@ -35,6 +43,7 @@ CREATE TABLE IF NOT EXISTS expert_batches (
   last_generated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Idea collections organize prompt suggestions and gallery image references.
 CREATE TABLE IF NOT EXISTS collections (
   id uuid PRIMARY KEY,
   title text NOT NULL,
@@ -42,6 +51,7 @@ CREATE TABLE IF NOT EXISTS collections (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The cascading foreign key keeps prompt rows from outliving their collection.
 CREATE TABLE IF NOT EXISTS collection_prompts (
   id uuid PRIMARY KEY,
   collection_id uuid NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
@@ -49,6 +59,8 @@ CREATE TABLE IF NOT EXISTS collection_prompts (
   position integer NOT NULL
 );
 
+-- The composite key prevents duplicate image membership; both cascading
+-- references clean up collection links if either parent record is removed.
 CREATE TABLE IF NOT EXISTS collection_images (
   collection_id uuid NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
   image_id uuid NOT NULL REFERENCES images (id) ON DELETE CASCADE,

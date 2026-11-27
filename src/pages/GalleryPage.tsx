@@ -6,6 +6,8 @@ import type { GalleryImage } from "../catalog/gallery";
 
 const PAGE_SIZE = 50;
 
+// The gallery uses offset-based batches so a large image history does not need
+// to be transferred before the user scrolls through the first page.
 export function GalleryPage() {
   const [images, setImages] = useState<GalleryImage[]>([]);
   const [total, setTotal] = useState(0);
@@ -14,6 +16,8 @@ export function GalleryPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
 
   async function loadImages(offset: number) {
+    // Offset zero replaces the gallery after a refresh; later offsets append
+    // results while normalizing nullable prompts and timestamp strings.
     setLoading(true);
     setError("");
     try {
@@ -39,6 +43,8 @@ export function GalleryPage() {
   }, []);
 
   const active = images.find((img) => img.id === activeId) ?? null;
+  // Compare loaded count with the server's total to decide whether another
+  // page can be requested without guessing from the returned batch size.
   const hasMore = images.length < total;
 
   return (

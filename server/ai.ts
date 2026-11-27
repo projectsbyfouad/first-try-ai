@@ -21,11 +21,15 @@ const PROMPT_RESPONSE_SCHEMA = {
   required: ["prompt"],
 };
 
+// Provider error bodies have different shapes; normalize common fields so
+// route handlers can return useful messages without knowing provider details.
 function responseError(body: any, fallback: string) {
   return body?.error?.message ?? body?.message ?? fallback;
 }
 
 async function generateText(system: string, prompt: string, jsonSchema?: Record<string, unknown>) {
+  // Both providers use the same internal system/user contract. The branches
+  // adapt that contract to their APIs, then return plain text for shared parsing.
   if (config.textProvider === "openai") {
     const response = await throttledFetch("openai", "https://api.openai.com/v1/chat/completions", {
       method: "POST",
@@ -97,6 +101,8 @@ export async function createSurveyQuestion(input: {
   totalQuestions: number;
   revision?: string;
 }) {
+  // Validate structured output at the provider boundary because later chat
+  // stages rely on exactly three usable answer choices.
   const output = await generateText(
     "You are an art director helping someone specify an image. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys question and options (an array of three strings).",
     JSON.stringify(input),
@@ -120,6 +126,8 @@ export async function optimizePrompt(input: {
   answers: SurveyAnswer[];
   revision?: string;
 }) {
+  // Preserve the user's subject and survey context in the model request, then
+  // reject empty or malformed output before it can be approved for generation.
   const output = await generateText(
     "You are an expert image-prompt writer. Produce one polished, concrete image-generation prompt. Preserve the user's exact core subject and requested scene; never substitute another subject or setting. Incorporate their survey answers and revision, add useful composition, lighting, style, and material details only where consistent, and do not mention the instructions. Return only JSON with a single string key named prompt.",
     JSON.stringify(input),
@@ -133,6 +141,8 @@ export async function optimizePrompt(input: {
 }
 
 function imageSize(orientation: Orientation) {
+  // OpenAI expects pixel dimensions, while Gemini receives an aspect ratio in
+  // its request body; keep the common orientation mapping in one place.
   if (orientation === "landscape") return "1536x1024";
   if (orientation === "portrait") return "1024x1536";
   return "1024x1024";
@@ -145,6 +155,8 @@ export async function generateImage(input: {
   source: string;
   sourceId?: string;
 }) {
+  // Resolve and validate the model before branching to provider-specific
+  // payloads, then persist successful bytes through the shared storage layer.
   const model = getImageModel(input.modelId);
   if (!model) throw new Error(`Unknown image model: ${input.modelId}`);
 

@@ -1,5 +1,7 @@
 import { MODELS, type ModelId } from "./models";
 
+// The gallery page uses server records; this type also supports the local
+// example gallery used by the Ideas page.
 export type GalleryImage = {
   id: string;
   url: string;
@@ -36,6 +38,8 @@ const PHOTO_IDS = [
   "1426604966848-d7adac402bff",
 ];
 
+// Ideas currently runs on local sample collections, so deterministic IDs and
+// varied remote photos provide selectable examples without API persistence.
 function seedImages(): GalleryImage[] {
   const models = MODELS.map((m) => m.id);
   const now = Date.now();

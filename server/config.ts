@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+// Environment parsing is centralized so invalid provider choices fail at
+// startup instead of producing confusing errors only when a request runs.
 function num(name: string, fallback: number) {
   const raw = process.env[name];
   const n = raw ? Number(raw) : NaN;
@@ -13,6 +15,8 @@ function textProvider(): "google" | "openai" {
   throw new Error('TEXT_PROVIDER must be "google" or "openai"');
 }
 
+// Resolve deployment aliases and defaults once; downstream services consume a
+// normalized configuration instead of reading environment variables ad hoc.
 export const config = {
   port: num("PORT", 3000),
   databaseUrl: process.env.DATABASE_URL ?? "",

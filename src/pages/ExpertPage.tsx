@@ -25,6 +25,8 @@ type Batch = {
   lastGeneratedAt: number;
 };
 
+// Expert mode currently demonstrates prompt batching with local sample images;
+// keep its preview assets separate from the server-backed Chat gallery.
 const PLACEHOLDERS = [
   "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80",
   "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=800&q=80",
@@ -59,6 +61,8 @@ const SEED: Batch[] = [
 ];
 
 function modelLabel(id: string) {
+  // Resolve IDs through the shared catalog so labels stay consistent with the
+  // model picker even when a batch contains a legacy model ID.
   return MODELS.find((m) => m.id === id)?.name ?? id;
 }
 
@@ -81,6 +85,8 @@ export function ExpertPage() {
   const [modelsOpen, setModelsOpen] = useState(false);
 
   useEffect(() => {
+    // The server can disable models when a provider key is missing. Preserve
+    // still-valid selections and choose sensible defaults if none remain.
     const available = new Set<string>(models.map((m) => m.id));
     setSelected((prev) => {
       const keep = prev.filter((id) => available.has(id));
@@ -91,6 +97,8 @@ export function ExpertPage() {
   }, [models]);
 
   function toggleModel(id: string) {
+    // Cap a run at four models to match the API contract and avoid dispatching
+    // more provider requests than the UI can compare in one batch.
     setSelected((prev) => {
       if (prev.includes(id)) return prev.filter((m) => m !== id);
       if (prev.length >= 4) return prev;
@@ -99,6 +107,8 @@ export function ExpertPage() {
   }
 
   function optimizePrompt() {
+    // This lightweight local refinement keeps the standalone expert demo
+    // responsive without spending a provider call on this sample flow.
     const raw = prompt.trim();
     if (!raw) return;
     setOptimizing(true);
@@ -111,6 +121,8 @@ export function ExpertPage() {
   }
 
   function addImages(existing: ImageResult[], modelIds: string[]): ImageResult[] {
+    // Extend the batch rather than replacing earlier results so each prompt
+    // remains a comparison history across repeated generation runs.
     const stamp = nowLabel();
     const extras = modelIds.map((modelId, i) => ({
       id: uid(),
@@ -122,6 +134,8 @@ export function ExpertPage() {
   }
 
   function generate(fromPrompt?: string, existingBatchId?: string) {
+    // Reuse a batch for the same prompt (or an explicit retry) so repeated
+    // runs remain grouped together and the changed batch can move to the top.
     const text = (fromPrompt ?? prompt).trim();
     if (!text || selected.length === 0) return;
     const matchId =
@@ -154,6 +168,7 @@ export function ExpertPage() {
     }, 700);
   }
 
+  // Sort a copy so rendering by recency never mutates the state array.
   const sorted = [...batches].sort((a, b) => b.lastGeneratedAt - a.lastGeneratedAt);
 
   return (

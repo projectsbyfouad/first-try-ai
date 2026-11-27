@@ -1,4 +1,8 @@
-/** API catalog — keep in sync with src/catalog/models.ts */
+/**
+ * API catalog — keep IDs and public metadata in sync with src/catalog/models.ts.
+ * Provider-specific request IDs live here so the server can validate a UI model
+ * selection before making an external call.
+ */
 export const IMAGE_MODELS = [
   {
     id: "gpt-image-2.6-flare",
@@ -35,5 +39,7 @@ export const IMAGE_MODELS = [
 ] as const;
 
 export function getImageModel(id: string) {
+  // Return undefined for unknown IDs so API handlers can reject unsupported
+  // values instead of accidentally sending them to a provider.
   return IMAGE_MODELS.find((m) => m.id === id);
 }
