@@ -414,6 +414,16 @@ async function start() {
   // accepting traffic that cannot persist chats or complete generation flows.
   if (!config.databaseUrl) throw new Error("DATABASE_URL is required");
   if (!config.redisUrl) throw new Error("REDIS_URL is required");
+  // Railway's writable container layer is temporary. Require an explicit
+  // volume path there so image URLs do not keep pointing at files lost on the
+  // next deploy or restart; VOLUME_PATH remains available for custom mounts.
+  if (
+    process.env.RAILWAY_ENVIRONMENT &&
+    !process.env.RAILWAY_VOLUME_MOUNT_PATH &&
+    !process.env.VOLUME_PATH
+  ) {
+    throw new Error("Persistent image storage is required on Railway. Attach a volume or set VOLUME_PATH.");
+  }
 
   if (config.textProvider === "openai" && !hasOpenai) {
     throw new Error("TEXT_PROVIDER=openai requires OPENAI_API_KEY");
