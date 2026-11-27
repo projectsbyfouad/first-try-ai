@@ -1,0 +1,35 @@
+import "dotenv/config";
+
+function num(name: string, fallback: number) {
+  const raw = process.env[name];
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function textProvider(): "google" | "openai" {
+  const raw = (process.env.TEXT_PROVIDER ?? "google").trim().toLowerCase();
+  if (raw === "openai") return "openai";
+  if (raw === "google" || raw === "gemini") return "google";
+  throw new Error('TEXT_PROVIDER must be "google" or "openai"');
+}
+
+export const config = {
+  port: num("PORT", 3000),
+  databaseUrl: process.env.DATABASE_URL ?? "",
+  redisUrl: process.env.REDIS_URL ?? process.env.REDIS_PRIVATE_URL ?? "",
+  volumePath: process.env.RAILWAY_VOLUME_MOUNT_PATH ?? process.env.VOLUME_PATH ?? "./data",
+  textProvider: textProvider(),
+  openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
+  geminiApiKey:
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    process.env.GOOGLE_GEMINI_API_KEY?.trim() ||
+    "",
+  rates: {
+    openai: num("OPENAI_RPM", 20),
+    gemini: num("GEMINI_RPM", 20),
+  },
+};
+
+export const hasOpenai = Boolean(config.openaiApiKey);
+export const hasGemini = Boolean(config.geminiApiKey);

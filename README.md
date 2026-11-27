@@ -1,0 +1,44 @@
+# First Try AI
+
+Open source AI image generator for personal use. The goal is getting AI images right the first try: in-app prompt optimization turns an idea into a refined prompt instead of retrying blindly.
+
+API keys and the text-generation vendor are set as Railway (or `.env`) variables. Image generation can use Google and OpenAI together when both keys are present.
+
+## Stack
+
+| Piece | Role |
+| --- | --- |
+| React (Vite) | UI |
+| Node / Express | API, static SPA, file serving |
+| Railway Postgres | Threads, batches, collections, image metadata |
+| Railway volume | Generated image files (`/data`) |
+| Railway Redis | Throttle outbound OpenAI / Gemini calls |
+
+## Local development
+
+```bash
+cp .env.example .env
+docker compose up -d
+npm install
+npm run dev
+```
+
+- UI: http://localhost:5173 (proxies `/api`, `/files`, `/health` to the server)
+- Server: http://localhost:3000
+
+## Railway
+
+1. Create a project and deploy this repo as a service (Railpack uses `npm run build` then `npm start`).
+2. Add a **Postgres** database. In the web service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`.
+3. Add a **Redis** database. Set `REDIS_URL` to `${{Redis.REDIS_URL}}` (or the private URL if the service is on the same private network).
+4. Attach a **volume** to the web service with mount path `/data`. Railway also injects `RAILWAY_VOLUME_MOUNT_PATH`. Images are written under `/data/images` and served at `/files/images/...`.
+5. Set **API keys and text vendor** on the web service:
+   - `TEXT_PROVIDER` — `google` or `openai` (which LLM writes/optimizes prompts)
+   - `OPENAI_API_KEY` — required for GPT Image 2.6 Flare/Sunburst, and if `TEXT_PROVIDER=openai`
+   - `GEMINI_API_KEY` — required for Nano Banana 2.1 / 2 Lite, and if `TEXT_PROVIDER=google`
+   Set both keys to use Google and OpenAI image models in the same run.
+6. Optional: `OPENAI_RPM` (default 20), `GEMINI_RPM` (default 20). Railway sets `PORT`.
+
+Schema is applied on boot from `server/schema.sql`. Health check: `GET /health` (Postgres + Redis).
+
+Outbound provider calls must use `throttledFetch()` in `server/providers.ts` so Redis can pace them.

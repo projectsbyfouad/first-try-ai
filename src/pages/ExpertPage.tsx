@@ -1,0 +1,347 @@
+import {
+  IconCpu,
+  IconPlayerPlay,
+  IconRefresh,
+  IconSquare,
+  IconSquareCheckFilled,
+  IconWand,
+  IconX,
+} from "@tabler/icons-react";
+import { useEffect, useState } from "react";
+import { useConfig } from "../config";
+import { DEFAULT_MODEL_IDS, MODELS } from "../data/models";
+
+type ImageResult = {
+  id: string;
+  modelId: string;
+  url: string;
+  generatedAt: string;
+};
+
+type Batch = {
+  id: string;
+  prompt: string;
+  images: ImageResult[];
+  lastGeneratedAt: number;
+};
+
+const PLACEHOLDERS = [
+  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80",
+  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=800&q=80",
+  "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=800&q=80",
+  "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=800&q=80",
+  "https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=800&q=80",
+  "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=800&q=80",
+];
+
+const SEED: Batch[] = [
+  {
+    id: "b1",
+    prompt:
+      "A ceramic fox figurine on a sunlit windowsill, dust motes in the air, shallow depth of field, warm Kodachrome color.",
+    lastGeneratedAt: Date.now() - 1000 * 60 * 40,
+    images: [
+      { id: "i1", modelId: "gpt-image-2.6-flare", url: PLACEHOLDERS[1], generatedAt: "Today, 2:14 PM" },
+      { id: "i2", modelId: "nano-banana-2.1", url: PLACEHOLDERS[4], generatedAt: "Today, 2:14 PM" },
+    ],
+  },
+  {
+    id: "b2",
+    prompt:
+      "Neon noodle stall in rain, steam rising off broth, wet asphalt reflections, cinematic night photography.",
+    lastGeneratedAt: Date.now() - 1000 * 60 * 60 * 26,
+    images: [
+      { id: "i3", modelId: "gpt-image-2.6-sunburst", url: PLACEHOLDERS[0], generatedAt: "Yesterday, 8:02 PM" },
+      { id: "i4", modelId: "nano-banana-2-lite", url: PLACEHOLDERS[2], generatedAt: "Yesterday, 8:02 PM" },
+      { id: "i5", modelId: "nano-banana-2.1", url: PLACEHOLDERS[5], generatedAt: "Yesterday, 8:02 PM" },
+    ],
+  },
+];
+
+function modelLabel(id: string) {
+  return MODELS.find((m) => m.id === id)?.name ?? id;
+}
+
+function nowLabel() {
+  return new Date().toLocaleString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function ExpertPage() {
+  const { models } = useConfig();
+  const [prompt, setPrompt] = useState("");
+  const [selected, setSelected] = useState<string[]>([...DEFAULT_MODEL_IDS]);
+  const [batches, setBatches] = useState<Batch[]>(SEED);
+  const [optimizing, setOptimizing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [modelsOpen, setModelsOpen] = useState(false);
+
+  useEffect(() => {
+    const available = new Set<string>(models.map((m) => m.id));
+    setSelected((prev) => {
+      const keep = prev.filter((id) => available.has(id));
+      if (keep.length) return keep;
+      const preferred = DEFAULT_MODEL_IDS.filter((id) => available.has(id));
+      return preferred.length ? preferred : models.slice(0, 2).map((m) => m.id);
+    });
+  }, [models]);
+
+  function toggleModel(id: string) {
+    setSelected((prev) => {
+      if (prev.includes(id)) return prev.filter((m) => m !== id);
+      if (prev.length >= 4) return prev;
+      return [...prev, id];
+    });
+  }
+
+  function optimizePrompt() {
+    const raw = prompt.trim();
+    if (!raw) return;
+    setOptimizing(true);
+    window.setTimeout(() => {
+      setPrompt(
+        `${raw.replace(/\.\s*$/, "")}, precise subject description, coherent lighting and atmosphere, intentional composition, high-fidelity detail without extra clutter.`
+      );
+      setOptimizing(false);
+    }, 500);
+  }
+
+  function addImages(existing: ImageResult[], modelIds: string[]): ImageResult[] {
+    const stamp = nowLabel();
+    const extras = modelIds.map((modelId, i) => ({
+      id: uid(),
+      modelId,
+      url: PLACEHOLDERS[(existing.length + i) % PLACEHOLDERS.length],
+      generatedAt: stamp,
+    }));
+    return [...existing, ...extras];
+  }
+
+  function generate(fromPrompt?: string, existingBatchId?: string) {
+    const text = (fromPrompt ?? prompt).trim();
+    if (!text || selected.length === 0) return;
+    const matchId =
+      existingBatchId ??
+      batches.find((b) => b.prompt.trim() === text)?.id;
+
+    setBusyId(matchId ?? "new");
+    window.setTimeout(() => {
+      setBatches((prev) => {
+        const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
+        if (idx >= 0) {
+          const batch = prev[idx];
+          const updated: Batch = {
+            ...batch,
+            images: addImages(batch.images, selected),
+            lastGeneratedAt: Date.now(),
+          };
+          return [updated, ...prev.filter((_, i) => i !== idx)];
+        }
+        const created: Batch = {
+          id: uid(),
+          prompt: text,
+          lastGeneratedAt: Date.now(),
+          images: addImages([], selected),
+        };
+        return [created, ...prev];
+      });
+      setBusyId(null);
+      if (!fromPrompt) setPrompt("");
+    }, 700);
+  }
+
+  const sorted = [...batches].sort((a, b) => b.lastGeneratedAt - a.lastGeneratedAt);
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <aside className="hidden w-[260px] shrink-0 flex-col border-r border-line bg-raised/40 lg:flex">
+        <div className="px-4 pt-4 pb-2">
+          <div className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">Models</div>
+          <p className="mt-1 text-[12px] text-ink-muted">
+            Multi-select up to 4. Checked models run on generate.
+          </p>
+        </div>
+        <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          {models.map((model) => {
+            const on = selected.includes(model.id);
+            const blocked = !on && selected.length >= 4;
+            return (
+              <li key={model.id}>
+                <button
+                  disabled={blocked}
+                  onClick={() => toggleModel(model.id)}
+                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
+                    on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
+                  }`}
+                >
+                  {on ? (
+                    <IconSquareCheckFilled size={18} stroke={1.75} className="shrink-0 text-indigo" />
+                  ) : (
+                    <IconSquare size={18} stroke={1.75} className="shrink-0 text-ink-muted" />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-medium">{model.name}</span>
+                    <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
+                      {model.vendor}
+                      {model.quality ? ` · quality ${model.quality}` : ""}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="border-t border-line px-4 py-3 text-[11px] text-ink-muted">
+          {selected.length} of 4 selected
+        </div>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center justify-between border-b border-line px-4 py-3 lg:hidden">
+          <div>
+            <p className="font-serif text-xl">Expert mode</p>
+            <p className="text-[11px] text-ink-muted">Write the prompt · compare models</p>
+          </div>
+          <button
+            onClick={() => setModelsOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-paper"
+          >
+            <IconCpu size={14} stroke={1.75} />
+            Models · {selected.length}/4
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1000px] px-4 py-6">
+            <header className="mb-5 hidden lg:block">
+              <h1 className="font-serif text-3xl">Expert mode</h1>
+              <p className="mt-1 text-sm text-ink-muted">
+                Write your own prompt. Each prompt is a batch — new runs stay with it and jump the
+                batch to the top.
+              </p>
+            </header>
+
+            <div className="rounded-3xl border border-line bg-raised p-4">
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                rows={5}
+                placeholder="Write the prompt you want to compare across models…"
+                className="w-full resize-y rounded-2xl border border-line bg-paper/50 px-4 py-3 text-sm leading-relaxed outline-none focus:border-indigo"
+              />
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  onClick={optimizePrompt}
+                  disabled={!prompt.trim() || optimizing}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2 disabled:opacity-40"
+                >
+                  <IconWand size={16} stroke={1.75} />
+                  {optimizing ? "Optimizing…" : "Optimize prompt"}
+                </button>
+                <button
+                  onClick={() => generate()}
+                  disabled={!prompt.trim() || selected.length === 0 || busyId !== null}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                >
+                  <IconPlayerPlay size={16} stroke={1.75} />
+                  Generate with {selected.length || 0} model{selected.length === 1 ? "" : "s"}
+                </button>
+                <span className="text-[11px] text-ink-muted">
+                  Same prompt text joins the existing batch.
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-8 space-y-8">
+              {sorted.map((batch) => (
+                <article key={batch.id} className="rounded-3xl border border-line bg-raised p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <p className="max-w-[720px] font-serif text-xl leading-snug">{batch.prompt}</p>
+                    <button
+                      onClick={() => generate(batch.prompt, batch.id)}
+                      disabled={busyId !== null || selected.length === 0}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs hover:bg-paper-2 disabled:opacity-40"
+                    >
+                      <IconRefresh size={14} stroke={1.75} />
+                      {busyId === batch.id ? "Generating…" : "Generate again"}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    {batch.images.length} image{batch.images.length === 1 ? "" : "s"} · grouped by
+                    prompt
+                  </p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {batch.images.map((img) => (
+                      <figure
+                        key={img.id}
+                        className="overflow-hidden rounded-2xl border border-line bg-paper-2"
+                      >
+                        <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                        <figcaption className="px-3 py-2">
+                          <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
+                          <div className="text-[11px] text-ink-muted">{img.generatedAt}</div>
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {modelsOpen && (
+        <div className="fixed inset-0 z-20 flex bg-ink/30 lg:hidden" onClick={() => setModelsOpen(false)}>
+          <div
+            className="ml-auto flex h-full w-full max-w-sm flex-col bg-paper"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+              <h2 className="font-serif text-2xl">Models</h2>
+              <button onClick={() => setModelsOpen(false)} className="text-ink-muted" aria-label="Close">
+                <IconX size={18} stroke={1.75} />
+              </button>
+            </div>
+            <ul className="flex-1 overflow-y-auto p-3">
+              {models.map((model) => {
+                const on = selected.includes(model.id);
+                return (
+                  <li key={model.id}>
+                    <button
+                      onClick={() => toggleModel(model.id)}
+                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${
+                        on ? "bg-ink text-paper" : "bg-raised"
+                      }`}
+                    >
+                      <span>
+                        <span className="block text-sm font-medium">{model.name}</span>
+                        <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
+                          {model.vendor}
+                          {model.quality ? ` · quality ${model.quality}` : ""}
+                        </span>
+                      </span>
+                      {on ? (
+                        <IconSquareCheckFilled size={18} stroke={1.75} className="text-indigo" />
+                      ) : (
+                        <IconSquare size={18} stroke={1.75} className="text-ink-muted" />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function uid() {
+  return Math.random().toString(36).slice(2, 9);
+}
