@@ -1,3 +1,4 @@
+@import url("https://fonts.googleapis.com/css2?family=Lexend:wght@300..700&display=swap");
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -5,8 +6,10 @@
 /* Theme tokens let components keep the same semantic utility classes in both
    themes; only the variable values need to change when the palette is tuned. */
 @theme {
-  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  /* Map both app typography tokens to Lexend so headings and body text share
+     one typeface across every route and responsive layout. */
+  --font-sans: "Lexend", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Lexend", ui-sans-serif, system-ui, sans-serif;
   --color-paper: var(--paper);
   --color-paper-2: var(--paper-2);
   --color-raised: var(--raised);

@@ -192,8 +192,8 @@ export function ChatPage() {
   }, [activeId, loadedThreadId, activeThread, orientation, surveyLength, idea, revision, messages]);
 
   const aspect = useMemo(() => {
-    if (orientation === "landscape") return "aspect-[16/10]";
-    if (orientation === "portrait") return "aspect-[4/5]";
+    if (orientation === "landscape") return "aspect-[3/2]";
+    if (orientation === "portrait") return "aspect-[2/3]";
     return "aspect-square";
   }, [orientation]);
 
@@ -286,6 +286,32 @@ export function ChatPage() {
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }
 
+  async function generateThreadTitle(id: string, ideaText: string, fallbackTitle: string) {
+    // Resolve the AI title asynchronously so survey preparation is not blocked.
+    // Only replace the temporary title if the user has not renamed the thread
+    // while this request was in flight.
+    try {
+      const response = await fetch("/api/chats/title", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idea: ideaText }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not name this chat.");
+      const title = typeof data.title === "string" ? data.title.trim() : "";
+      if (!title) return;
+      setThreads((prev) =>
+        prev.map((thread) =>
+          thread.id === id && thread.title === fallbackTitle
+            ? { ...thread, title }
+            : thread
+        )
+      );
+    } catch {
+      // The readable fallback title remains if the text provider is unavailable.
+    }
+  }
+
   function archiveThread(id: string, archived: boolean) {
     // Archive state stays in the same autosave path as other thread metadata,
     // and archived chats remain available in the All Threads drawer.
@@ -343,8 +369,11 @@ export function ChatPage() {
     const next: Message[] = [...messages, userMsg];
 
     if (stage === "idle" || stage === "chatting") {
-      const title = text.split(" ").slice(0, 4).join(" ");
-      if (activeThread && activeThread.title === "New chat") renameThread(activeThread.id, title);
+      if (activeThread && activeThread.title === "New chat") {
+        const fallbackTitle = text.split(/\s+/).slice(0, 5).join(" ");
+        renameThread(activeThread.id, fallbackTitle);
+        void generateThreadTitle(activeThread.id, text, fallbackTitle);
+      }
       setMessages(next);
       setIdea(text);
       setRevision("");

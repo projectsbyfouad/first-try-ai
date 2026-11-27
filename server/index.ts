@@ -9,7 +9,7 @@ import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
 import { pingRedis } from "./redis.ts";
 import { ensureVolume, filesRoot } from "./storage.ts";
-import { createSurveyQuestion, generateImage, optimizePrompt } from "./ai.ts";
+import { createSurveyQuestion, generateImage, optimizePrompt, summarizeChatTitle } from "./ai.ts";
 
 const app = express();
 // Express trusts the hosting proxy for client IP/protocol information, parses
@@ -175,6 +175,23 @@ app.post("/api/prompts/optimize", async (req, res) => {
     res.json({ prompt });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : "Could not optimize the prompt" });
+  }
+});
+
+app.post("/api/chats/title", async (req, res) => {
+  // Generate the summary only after the first idea is known; bound input size
+  // to keep title requests useful and prevent oversized provider prompts.
+  const idea = req.body?.idea;
+  if (typeof idea !== "string" || !idea.trim()) {
+    return res.status(400).json({ error: "An image idea is required" });
+  }
+  if (idea.length > 4000) {
+    return res.status(400).json({ error: "The image idea is too long to summarize" });
+  }
+  try {
+    res.json({ title: await summarizeChatTitle(idea.trim()) });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Could not create a chat title" });
   }
 });
 
