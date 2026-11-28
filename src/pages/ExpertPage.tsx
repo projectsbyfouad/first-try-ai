@@ -126,28 +126,39 @@ export function ExpertPage() {
     runOptimization(prompt.trim());
   }
 
-  function runOptimization(raw: string) {
-    // This lightweight local refinement keeps the standalone expert demo
-    // responsive without spending a provider call on this sample flow. Keep
-    // the result separate until the user explicitly applies or rejects it.
+  async function runOptimization(raw: string) {
+    // Call the server prompt-optimization endpoint so expert mode uses the real
+    // text model rather than a static placeholder suffix. Keep the result
+    // separate until the user explicitly applies or rejects it.
     if (!raw) return;
     setOptimizing(true);
     setOperationError("");
     setRetryRequest(null);
-    window.setTimeout(() => {
-      try {
-        setOptimizedPreview({
-          original: raw,
-          value: `${raw.replace(/\.\s*$/, "")}, precise subject description, coherent lighting and atmosphere, intentional composition, high-fidelity detail without extra clutter.`,
-        });
-      } catch (error) {
-        setOperationError(error instanceof Error ? error.message : "Could not optimize this prompt.");
-        setRetryRequest({ kind: "optimize", prompt: raw });
-      } finally {
-        // Always release the pending state even when a local transformation fails.
-        setOptimizing(false);
+    try {
+      const response = await fetch("/api/prompts/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idea: raw,
+          orientation: "landscape",
+          answers: [],
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Could not optimize this prompt.");
       }
-    }, 500);
+      setOptimizedPreview({
+        original: raw,
+        value: data.prompt,
+      });
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : "Could not optimize this prompt.");
+      setRetryRequest({ kind: "optimize", prompt: raw });
+    } finally {
+      // Always release the pending state even when the optimization request fails.
+      setOptimizing(false);
+    }
   }
 
   async function generate(fromPrompt?: string, existingBatchId?: string) {
