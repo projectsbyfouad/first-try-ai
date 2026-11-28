@@ -15,10 +15,10 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
-import { DEFAULT_MODEL_IDS } from "../catalog/models";
+import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
 type SurveyRequest = {
@@ -74,6 +74,7 @@ export function ChatPage() {
   const navigate = useNavigate();
   const handledRouteRef = useRef("");
   const conversationScrollRef = useRef<HTMLDivElement>(null);
+  const lastScrolledThreadRef = useRef<string | null>(null);
   // Keep server-backed thread summaries separate from the active conversation:
   // the summary list powers navigation, while messages and workflow state are
   // loaded only for the currently selected thread.
@@ -82,6 +83,7 @@ export function ChatPage() {
   const [listTab, setListTab] = useState<"active" | "archived">("active");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
+  const skipNextSaveRef = useRef(false);
   const [threadError, setThreadError] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
   const [orientation, setOrientation] = useState<Orientation | null>(null);
@@ -109,6 +111,7 @@ export function ChatPage() {
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deletingThread, setDeletingThread] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   useEffect(() => {
     // Reconcile defaults with the server's provider-filtered model catalog,
@@ -167,15 +170,36 @@ export function ChatPage() {
     window.dispatchEvent(new Event("chats-updated"));
   }, [threads]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const conversation = conversationScrollRef.current;
+    if (!conversation) return;
+
+    // Snap immediately to the bottom before paint when a thread first loads
+    // (on initial entry, login, refresh, or thread switch) so the user never
+    // sees the thread start at the top and animate downward.
+    if (loadedThreadId && lastScrolledThreadRef.current !== loadedThreadId) {
+      lastScrolledThreadRef.current = loadedThreadId;
+      conversation.scrollTop = conversation.scrollHeight;
+      return;
+    }
+
     // Keep the newest user or assistant activity visible as messages are
     // appended, including async AI replies and generated image results.
-    const conversation = conversationScrollRef.current;
-    conversation?.scrollTo({
+    conversation.scrollTo({
       top: conversation.scrollHeight,
       behavior: "smooth",
     });
-  }, [messages]);
+  }, [loadedThreadId, messages]);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    // Allow dismissing the full-screen image preview with Escape.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLightboxUrl(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxUrl]);
 
   const activeThread = threads.find((t) => t.id === activeId);
   const visibleThreads = threads.filter((t) =>
@@ -184,6 +208,12 @@ export function ChatPage() {
 
   useEffect(() => {
     if (!activeId || loadedThreadId !== activeId || !activeThread) return;
+    // Skip the autosave that would otherwise fire immediately after hydrating
+    // a thread from GET /api/chats/:id.
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     // Debounce autosaves because each answer/message can update several fields.
     // The loadedThreadId guard prevents a partially restored conversation from
     // overwriting server data while its fetch is still in flight.
@@ -205,6 +235,13 @@ export function ChatPage() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not save this chat.");
         setThreadError("");
+        if (data.updated) {
+          setThreads((prev) =>
+            prev
+              .map((t) => (t.id === activeId ? { ...t, updated: data.updated } : t))
+              .sort((a, b) => new Date(b.updated).getTime() - new Date(a.updated).getTime())
+          );
+        }
         window.dispatchEvent(new Event("chats-updated"));
       } catch (error) {
         setThreadError(errorMessage(error));
@@ -219,12 +256,25 @@ export function ChatPage() {
     return "aspect-square";
   }, [orientation]);
 
-  async function startNewChat() {
-    // Create the server record first so every subsequent image can be linked
-    // back to a durable thread ID; then reset all transient workflow state.
+  function startNewChat() {
+    // Lazy-create threads: reset local state to a blank chat without hitting
+    // POST /api/chats until the user actually sends their first message.
     setThreadError("");
+    setActiveId(null);
     setLoadedThreadId(null);
-    setStage("thinking");
+    setMessages([]);
+    setOrientation(null);
+    setSurveyIndex(0);
+    setIdea("");
+    setRevision("");
+    setSurveyAnswers([]);
+    setStage("orientation");
+    setListOpen(false);
+    setComposer("");
+  }
+
+  async function ensureThread(): Promise<Thread | null> {
+    if (activeThread) return activeThread;
     try {
       const response = await fetch("/api/chats", {
         method: "POST",
@@ -236,18 +286,10 @@ export function ChatPage() {
       setThreads((prev) => [thread, ...prev]);
       setActiveId(thread.id);
       setLoadedThreadId(thread.id);
-      setMessages([]);
-      setOrientation(null);
-      setSurveyIndex(0);
-      setIdea("");
-      setRevision("");
-      setSurveyAnswers([]);
-      setStage("orientation");
-      setListOpen(false);
-      setComposer("");
+      return thread;
     } catch (error) {
-      setStage("idle");
       setThreadError(errorMessage(error));
+      return null;
     }
   }
 
@@ -274,6 +316,7 @@ export function ChatPage() {
         (message) => message.role === "prompt" && !message.approved
       );
       setThreads((prev) => prev.map((item) => item.id === thread.id ? { ...item, ...thread } : item));
+      skipNextSaveRef.current = true;
       setActiveId(thread.id);
       setLoadedThreadId(thread.id);
       setMessages(restoredMessages);
@@ -406,10 +449,12 @@ export function ChatPage() {
     const next: Message[] = [...messages, userMsg];
 
     if (stage === "idle" || stage === "chatting") {
-      if (activeThread && activeThread.title === "New chat") {
+      const thread = await ensureThread();
+      if (!thread) return;
+      if (thread.title === "New chat") {
         const fallbackTitle = text.split(/\s+/).slice(0, 5).join(" ");
-        renameThread(activeThread.id, fallbackTitle);
-        void generateThreadTitle(activeThread.id, text, fallbackTitle);
+        renameThread(thread.id, fallbackTitle);
+        void generateThreadTitle(thread.id, text, fallbackTitle);
       }
       setMessages(next);
       setIdea(text);
@@ -448,11 +493,17 @@ export function ChatPage() {
       setStage("orientation");
       return false;
     }
+    const isRevision = Boolean(revisionText.trim());
+    const maxQuestions = isRevision ? 2 : surveyLength;
     const loadingId = uid();
     setSurveyError("");
     setMessages((prev) => [
       ...prev,
-      { id: loadingId, role: "assistant", text: index === 0 ? "Preparing your survey…" : "Choosing the next question…" },
+      {
+        id: loadingId,
+        role: "assistant",
+        text: index === 0 ? (isRevision ? "Reviewing your revision…" : "Preparing your survey…") : "Choosing the next question…",
+      },
     ]);
     setStage("thinking");
     try {
@@ -464,16 +515,29 @@ export function ChatPage() {
           orientation,
           answers,
           questionNumber: index + 1,
-          totalQuestions: surveyLength,
+          totalQuestions: maxQuestions,
           revision: revisionText,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not prepare the survey.");
+      if (isRevision && data.done) {
+        setMessages((prev) => prev.filter((m) => m.id !== loadingId));
+        await prepareOptimizedPrompt({ idea: subject, orientation, answers, revision: revisionText });
+        return true;
+      }
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== loadingId),
         ...(index === 0
-          ? [{ id: uid(), role: "assistant" as const, text: `Great — I’ll ask ${surveyLength} questions tailored to your idea. First one:` }]
+          ? [
+              {
+                id: uid(),
+                role: "assistant" as const,
+                text: isRevision
+                  ? "Got it — I have a quick clarifying question about your revision:"
+                  : `Great — I’ll ask ${surveyLength} questions tailored to your idea. First one:`,
+              },
+            ]
           : []),
         { id: uid(), role: "survey", question: data.question, options: data.options },
       ]);
@@ -559,8 +623,9 @@ export function ChatPage() {
     const answers = [...surveyAnswers, { question: survey.question, answer }];
     setSurveyAnswers(answers);
     setMessages((prev) => [...prev, { id: uid(), role: "user", text: answer }]);
+    const maxQuestions = revision.trim() ? 2 : surveyLength;
     const nextIndex = surveyIndex + 1;
-    if (nextIndex < surveyLength) {
+    if (nextIndex < maxQuestions) {
       await askSurveyQuestion(idea, revision, answers, nextIndex);
       return;
     }
@@ -776,6 +841,7 @@ export function ChatPage() {
                 setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
                 onApprove={approvePrompt}
+                onSelectImage={setLightboxUrl}
                 answering={stage !== "survey"}
                 generating={stage === "generating"}
                 generationFailed={
@@ -808,7 +874,6 @@ export function ChatPage() {
                           <span className="block font-medium">{model.name}</span>
                           <span className="text-[11px] text-ink-muted">
                             {model.vendor}
-                            {model.quality ? ` · quality ${model.quality}` : ""}
                           </span>
                         </span>
                         {on ? (
@@ -976,6 +1041,31 @@ export function ChatPage() {
 
       {/* This in-app confirmation makes the image-retention choice explicit;
           no browser-native confirmation can explain the consequences clearly. */}
+      {lightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Generated image preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
+          >
+            <IconX size={20} stroke={1.75} />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Generated image full screen"
+            className="max-h-full max-w-full object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
+
       {deleteTarget && (
         <div
           className="fixed inset-0 z-30 flex items-center justify-center bg-ink/50 p-4"
@@ -1144,6 +1234,7 @@ function MessageBubble({
   setCustomAnswer,
   onAnswer,
   onApprove,
+  onSelectImage,
   answering,
   generating,
   generationFailed,
@@ -1154,6 +1245,7 @@ function MessageBubble({
   setCustomAnswer: (s: string) => void;
   onAnswer: (id: string, answer: string) => void;
   onApprove: (id: string) => void;
+  onSelectImage: (url: string) => void;
   answering: boolean;
   generating: boolean;
   generationFailed: boolean;
@@ -1231,10 +1323,18 @@ function MessageBubble({
             </button>
             <span className="self-center text-xs text-paper/50">Or ask for changes below</span>
           </div>
+        ) : generating ? (
+          // Show a visible spinner badge on the approved prompt card while images are generating.
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo/20 px-3.5 py-1.5 text-xs font-medium text-paper"
+          >
+            <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
+            <span>Generating images…</span>
+          </div>
         ) : (
-          <p className="mt-3 text-xs text-paper/60">
-            {generating ? "Generating…" : "Approved"}
-          </p>
+          <p className="mt-3 text-xs text-paper/60">Approved</p>
         )}
       </div>
     );
@@ -1243,9 +1343,17 @@ function MessageBubble({
     <div className="grid gap-3 sm:grid-cols-2">
       {message.urls.map((url, i) => (
         <figure key={url} className="overflow-hidden rounded-2xl border border-line bg-paper-2">
-          <img src={url} alt="" className={`w-full object-cover ${aspect}`} />
+          <button
+            type="button"
+            onClick={() => onSelectImage(url)}
+            aria-label="View full size image"
+            className="block w-full cursor-zoom-in"
+          >
+            <img src={url} alt="" className={`w-full object-cover ${aspect}`} />
+          </button>
           <figcaption className="px-3 py-2 text-[11px] text-ink-muted">
-            {message.models[i] ?? message.models[0]}
+            {/* Map internal model IDs to their formal display names for the image caption. */}
+            {modelDisplayName(message.models[i] ?? message.models[0])}
           </figcaption>
         </figure>
       ))}
@@ -1255,6 +1363,11 @@ function MessageBubble({
 
 function uid() {
   return Math.random().toString(36).slice(2, 9);
+}
+
+// Resolve a model ID to its formal catalog name, falling back to the raw ID if unknown.
+function modelDisplayName(id: string) {
+  return MODELS.find((model) => model.id === id)?.name ?? id;
 }
 
 function errorMessage(error: unknown) {

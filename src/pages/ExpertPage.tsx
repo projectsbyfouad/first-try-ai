@@ -1,5 +1,6 @@
 import {
   IconCpu,
+  IconLoader2,
   IconPlayerPlay,
   IconRefresh,
   IconSquare,
@@ -33,49 +34,15 @@ type RetryRequest =
   | { kind: "optimize"; prompt: string }
   | { kind: "generate"; prompt: string; batchId?: string };
 
-// Expert mode currently demonstrates prompt batching with local sample images;
-// keep its preview assets separate from the server-backed Chat gallery.
-const PLACEHOLDERS = [
-  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80",
-  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=800&q=80",
-  "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=800&q=80",
-  "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=800&q=80",
-  "https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=800&q=80",
-  "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=800&q=80",
-];
-
-const SEED: Batch[] = [
-  {
-    id: "b1",
-    prompt:
-      "A ceramic fox figurine on a sunlit windowsill, dust motes in the air, shallow depth of field, warm Kodachrome color.",
-    lastGeneratedAt: Date.now() - 1000 * 60 * 40,
-    images: [
-      { id: "i1", modelId: "gpt-image-2.6-flare", url: PLACEHOLDERS[1], generatedAt: "Today, 2:14 PM" },
-      { id: "i2", modelId: "nano-banana-2.1", url: PLACEHOLDERS[4], generatedAt: "Today, 2:14 PM" },
-    ],
-  },
-  {
-    id: "b2",
-    prompt:
-      "Neon noodle stall in rain, steam rising off broth, wet asphalt reflections, cinematic night photography.",
-    lastGeneratedAt: Date.now() - 1000 * 60 * 60 * 26,
-    images: [
-      { id: "i3", modelId: "gpt-image-2.6-sunburst", url: PLACEHOLDERS[0], generatedAt: "Yesterday, 8:02 PM" },
-      { id: "i4", modelId: "nano-banana-2-lite", url: PLACEHOLDERS[2], generatedAt: "Yesterday, 8:02 PM" },
-      { id: "i5", modelId: "nano-banana-2.1", url: PLACEHOLDERS[5], generatedAt: "Yesterday, 8:02 PM" },
-    ],
-  },
-];
-
 function modelLabel(id: string) {
   // Resolve IDs through the shared catalog so labels stay consistent with the
   // model picker even when a batch contains a legacy model ID.
   return MODELS.find((m) => m.id === id)?.name ?? id;
 }
 
-function nowLabel() {
-  return new Date().toLocaleString(undefined, {
+function formatStamp(value?: string | number) {
+  const date = value ? new Date(value) : new Date();
+  return date.toLocaleString(undefined, {
     hour: "numeric",
     minute: "2-digit",
     month: "short",
@@ -86,14 +53,53 @@ function nowLabel() {
 export function ExpertPage() {
   const { models } = useConfig();
   const [prompt, setPrompt] = useState("");
+  // Maps the UI's aspect ratio selector (1:1, 2:3, 3:2) to the server's Orientation values.
+  const [orientation, setOrientation] = useState<"square" | "portrait" | "landscape">("square");
   const [selected, setSelected] = useState<string[]>([...DEFAULT_MODEL_IDS]);
-  const [batches, setBatches] = useState<Batch[]>(SEED);
+  const [batches, setBatches] = useState<Batch[]>([]);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizedPreview, setOptimizedPreview] = useState<OptimizedPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [operationError, setOperationError] = useState("");
   const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    // Allow dismissing the full-screen image preview with Escape.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLightboxUrl(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxUrl]);
+
+  useEffect(() => {
+    // Load persisted expert batches from the server so prompt history and
+    // generated images survive page reloads and redeploys.
+    let cancelled = false;
+    fetch("/api/expert/batches")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed to load batches"))))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.batches)) return;
+        setBatches(
+          data.batches.map((b: Batch) => ({
+            ...b,
+            images: (b.images ?? []).map((img) => ({
+              ...img,
+              generatedAt: formatStamp(img.generatedAt),
+            })),
+          }))
+        );
+      })
+      .catch(() => {
+        // Ignore initial load errors so the user can still compose new prompts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     // The server can disable models when a provider key is missing. Preserve
@@ -121,44 +127,42 @@ export function ExpertPage() {
     runOptimization(prompt.trim());
   }
 
-  function runOptimization(raw: string) {
-    // This lightweight local refinement keeps the standalone expert demo
-    // responsive without spending a provider call on this sample flow. Keep
-    // the result separate until the user explicitly applies or rejects it.
+  async function runOptimization(raw: string) {
+    // Call the server prompt-optimization endpoint so expert mode uses the real
+    // text model rather than a static placeholder suffix. Keep the result
+    // separate until the user explicitly applies or rejects it.
     if (!raw) return;
     setOptimizing(true);
     setOperationError("");
     setRetryRequest(null);
-    window.setTimeout(() => {
-      try {
-        setOptimizedPreview({
-          original: raw,
-          value: `${raw.replace(/\.\s*$/, "")}, precise subject description, coherent lighting and atmosphere, intentional composition, high-fidelity detail without extra clutter.`,
-        });
-      } catch (error) {
-        setOperationError(error instanceof Error ? error.message : "Could not optimize this prompt.");
-        setRetryRequest({ kind: "optimize", prompt: raw });
-      } finally {
-        // Always release the pending state even when a local transformation fails.
-        setOptimizing(false);
+    try {
+      const response = await fetch("/api/prompts/optimize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idea: raw,
+          orientation: "landscape",
+          answers: [],
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Could not optimize this prompt.");
       }
-    }, 500);
+      setOptimizedPreview({
+        original: raw,
+        value: data.prompt,
+      });
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : "Could not optimize this prompt.");
+      setRetryRequest({ kind: "optimize", prompt: raw });
+    } finally {
+      // Always release the pending state even when the optimization request fails.
+      setOptimizing(false);
+    }
   }
 
-  function addImages(existing: ImageResult[], modelIds: string[]): ImageResult[] {
-    // Extend the batch rather than replacing earlier results so each prompt
-    // remains a comparison history across repeated generation runs.
-    const stamp = nowLabel();
-    const extras = modelIds.map((modelId, i) => ({
-      id: uid(),
-      modelId,
-      url: PLACEHOLDERS[(existing.length + i) % PLACEHOLDERS.length],
-      generatedAt: stamp,
-    }));
-    return [...existing, ...extras];
-  }
-
-  function generate(fromPrompt?: string, existingBatchId?: string) {
+  async function generate(fromPrompt?: string, existingBatchId?: string) {
     // Reuse a batch for the same prompt (or an explicit retry) so repeated
     // runs remain grouped together and the changed batch can move to the top.
     // Leave the composer untouched: the created batch also displays a labeled
@@ -172,34 +176,82 @@ export function ExpertPage() {
     setOperationError("");
     setRetryRequest(null);
     setBusyId(matchId ?? "new");
-    window.setTimeout(() => {
-      try {
+    try {
+      let batchId = matchId;
+      if (!batchId) {
+        const batchRes = await fetch("/api/expert/batches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: text }),
+        });
+        const batchData = await batchRes.json();
+        if (!batchRes.ok) throw new Error(batchData.error || "Could not create batch.");
+        batchId = batchData.id;
+      }
+
+      const response = await fetch("/api/images/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: text,
+          orientation,
+          modelIds: selected,
+          source: "expert",
+          sourceId: batchId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Image generation failed.");
+
+      const stamp = formatStamp();
+      const generated: ImageResult[] = (data.images ?? []).map(
+        (img: { id?: string; modelId: string; url: string }) => ({
+          id: img.id ?? uid(),
+          modelId: img.modelId,
+          url: img.url,
+          generatedAt: stamp,
+        })
+      );
+
+      if (generated.length > 0) {
+        if (matchId && batchId) {
+          fetch(`/api/expert/batches/${batchId}`, { method: "PUT" }).catch(() => {});
+        }
         setBatches((prev) => {
-          const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
+          const idx = prev.findIndex((b) => b.id === batchId);
           if (idx >= 0) {
             const batch = prev[idx];
             const updated: Batch = {
               ...batch,
-              images: addImages(batch.images, selected),
+              images: [...batch.images, ...generated],
               lastGeneratedAt: Date.now(),
             };
             return [updated, ...prev.filter((_, i) => i !== idx)];
           }
           const created: Batch = {
-            id: uid(),
+            id: batchId ?? uid(),
             prompt: text,
             lastGeneratedAt: Date.now(),
-            images: addImages([], selected),
+            images: generated,
           };
           return [created, ...prev];
         });
-      } catch (error) {
-        setOperationError(error instanceof Error ? error.message : "Image generation failed.");
-        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
-      } finally {
-        setBusyId(null);
       }
-    }, 700);
+
+      if (data.errors?.length) {
+        setOperationError(
+          `Some models failed: ${data.errors
+            .map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`)
+            .join("; ")}`
+        );
+        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+      }
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : "Image generation failed.");
+      setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+    } finally {
+      setBusyId(null);
+    }
   }
 
   function retryOperation() {
@@ -229,9 +281,8 @@ export function ExpertPage() {
                 <button
                   disabled={blocked}
                   onClick={() => toggleModel(model.id)}
-                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                    on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
-                  }`}
+                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
+                    }`}
                 >
                   {on ? (
                     <IconSquareCheckFilled size={18} stroke={1.75} className="shrink-0 text-indigo" />
@@ -242,7 +293,6 @@ export function ExpertPage() {
                     <span className="block truncate text-[13px] font-medium">{model.name}</span>
                     <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
                       {model.vendor}
-                      {model.quality ? ` · quality ${model.quality}` : ""}
                     </span>
                   </span>
                 </button>
@@ -290,6 +340,17 @@ export function ExpertPage() {
                 className="w-full resize-y rounded-2xl border border-line bg-paper/50 px-4 py-3 text-sm leading-relaxed outline-none focus:border-indigo disabled:opacity-70"
               />
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Aspect ratio"
+                  value={orientation}
+                  onChange={(e) => setOrientation(e.target.value as "square" | "portrait" | "landscape")}
+                  disabled={optimizing || optimizedPreview !== null}
+                  className="rounded-full border border-line bg-paper/50 px-3 py-2 text-sm outline-none focus:border-indigo disabled:opacity-40"
+                >
+                  <option value="square">1:1</option>
+                  <option value="portrait">2:3</option>
+                  <option value="landscape">3:2</option>
+                </select>
                 <button
                   onClick={optimizePrompt}
                   disabled={!prompt.trim() || optimizing || optimizedPreview !== null}
@@ -301,10 +362,18 @@ export function ExpertPage() {
                 <button
                   onClick={() => generate()}
                   disabled={!prompt.trim() || selected.length === 0 || busyId !== null || optimizing || optimizedPreview !== null}
+                  aria-busy={busyId !== null}
                   className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
                 >
-                  <IconPlayerPlay size={16} stroke={1.75} />
-                  Generate with {selected.length || 0} model{selected.length === 1 ? "" : "s"}
+                  {/* Swap the play icon for a spinner while any generation request is in flight. */}
+                  {busyId !== null ? (
+                    <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+                  ) : (
+                    <IconPlayerPlay size={16} stroke={1.75} />
+                  )}
+                  {busyId !== null
+                    ? "Generating…"
+                    : `Generate with ${selected.length || 0} model${selected.length === 1 ? "" : "s"}`}
                 </button>
                 <span className="text-[11px] text-ink-muted">
                   Same prompt text joins the existing batch.
@@ -394,6 +463,19 @@ export function ExpertPage() {
             </div>
 
             <div className="mt-8 space-y-8">
+              {/* Show an in-progress status card while waiting for image generation to return. */}
+              {busyId !== null && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-3 rounded-3xl border border-indigo/30 bg-indigo/5 px-5 py-4 text-sm text-ink"
+                >
+                  <IconLoader2 size={18} stroke={1.75} className="shrink-0 animate-spin text-indigo" />
+                  <span>
+                    Generating {selected.length} image{selected.length === 1 ? "" : "s"}…
+                  </span>
+                </div>
+              )}
               {sorted.map((batch) => (
                 <article key={batch.id} className="rounded-3xl border border-line bg-raised p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -401,14 +483,18 @@ export function ExpertPage() {
                       <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
                         Submitted prompt for this batch
                       </p>
-                      <p className="mt-1 font-serif text-xl leading-snug">{batch.prompt}</p>
+                      <p className="mt-1 text-sm leading-relaxed">{batch.prompt}</p>
                     </div>
                     <button
                       onClick={() => generate(batch.prompt, batch.id)}
                       disabled={busyId !== null || selected.length === 0 || optimizing}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs hover:bg-paper-2 disabled:opacity-40"
                     >
-                      <IconRefresh size={14} stroke={1.75} />
+                      <IconRefresh
+                        size={14}
+                        stroke={1.75}
+                        className={busyId === batch.id ? "animate-spin" : undefined}
+                      />
                       {busyId === batch.id ? "Generating…" : "Generate again"}
                     </button>
                   </div>
@@ -422,7 +508,14 @@ export function ExpertPage() {
                         key={img.id}
                         className="overflow-hidden rounded-2xl border border-line bg-paper-2"
                       >
-                        <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxUrl(img.url)}
+                          aria-label="View full size image"
+                          className="block w-full cursor-zoom-in"
+                        >
+                          <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                        </button>
                         <figcaption className="px-3 py-2">
                           <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
                           <div className="text-[11px] text-ink-muted">{img.generatedAt}</div>
@@ -436,6 +529,31 @@ export function ExpertPage() {
           </div>
         </div>
       </main>
+
+      {lightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Generated image preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
+          >
+            <IconX size={20} stroke={1.75} />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Generated image full screen"
+            className="max-h-full max-w-full object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
 
       {modelsOpen && (
         <div className="fixed inset-0 z-20 flex bg-ink/30 lg:hidden" onClick={() => setModelsOpen(false)}>
@@ -456,15 +574,13 @@ export function ExpertPage() {
                   <li key={model.id}>
                     <button
                       onClick={() => toggleModel(model.id)}
-                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${
-                        on ? "bg-ink text-paper" : "bg-raised"
-                      }`}
+                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${on ? "bg-ink text-paper" : "bg-raised"
+                        }`}
                     >
                       <span>
                         <span className="block text-sm font-medium">{model.name}</span>
                         <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
                           {model.vendor}
-                          {model.quality ? ` · quality ${model.quality}` : ""}
                         </span>
                       </span>
                       {on ? (

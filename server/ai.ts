@@ -9,10 +9,11 @@ type Orientation = "square" | "landscape" | "portrait";
 const SURVEY_RESPONSE_SCHEMA = {
   type: "object",
   properties: {
+    done: { type: "boolean" },
     question: { type: "string" },
     options: { type: "array", items: { type: "string" } },
   },
-  required: ["question", "options"],
+  required: ["done", "question", "options"],
 };
 
 const PROMPT_RESPONSE_SCHEMA = {
@@ -25,6 +26,14 @@ const TITLE_RESPONSE_SCHEMA = {
   type: "object",
   properties: { title: { type: "string" } },
   required: ["title"],
+};
+
+const IDEAS_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    prompts: { type: "array", items: { type: "string" } },
+  },
+  required: ["prompts"],
 };
 
 // Provider error bodies have different shapes; normalize common fields so
@@ -108,22 +117,30 @@ export async function createSurveyQuestion(input: {
   revision?: string;
 }) {
   // Validate structured output at the provider boundary because later chat
-  // stages rely on exactly three usable answer choices.
+  // stages rely on either a completed revision check or three usable choices.
+  const isRevision = Boolean(input.revision?.trim());
+  const systemPrompt = isRevision
+    ? "You are an art director helping someone refine an existing image prompt. They requested a revision. Ask at most 2 concise clarifying questions ONLY if the revision is ambiguous or underspecified; if the revision is already clear enough to write a revised prompt, set done to true with an empty question and empty options array. Otherwise set done to false, ask one concise question tailored to the revision, and give exactly three distinct short answer options. Return only JSON with keys done (boolean), question (string), and options (array of strings)."
+    : "You are an art director helping someone specify an image. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys done (boolean, always false), question (string), and options (an array of three strings).";
   const output = await generateText(
-    "You are an art director helping someone specify an image. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys question and options (an array of three strings).",
+    systemPrompt,
     JSON.stringify(input),
     SURVEY_RESPONSE_SCHEMA
   );
   const parsed = JSON.parse(output);
+  if (isRevision && parsed.done === true) {
+    return { done: true as const };
+  }
   if (
     typeof parsed.question !== "string" ||
+    !parsed.question.trim() ||
     !Array.isArray(parsed.options) ||
     parsed.options.length !== 3 ||
     parsed.options.some((option: unknown) => typeof option !== "string")
   ) {
     throw new Error("The text model returned an invalid survey question");
   }
-  return { question: parsed.question, options: parsed.options as [string, string, string] };
+  return { done: false as const, question: parsed.question, options: parsed.options as [string, string, string] };
 }
 
 export async function optimizePrompt(input: {
@@ -162,6 +179,40 @@ export async function summarizeChatTitle(idea: string) {
     throw new Error("The text model returned an invalid chat title");
   }
   return parsed.title.trim().replace(/\s+/g, " ").slice(0, 64);
+}
+
+/**
+ * Generate 20 distinct image-generation prompts for a collection topic.
+ * Passes any existing prompts in `avoid` so regeneration produces fresh ideas
+ * rather than repeating earlier suggestions.
+ */
+export async function generateIdeas(input: {
+  title: string;
+  description?: string;
+  avoid?: string[];
+}) {
+  const output = await generateText(
+    "You are an imaginative art director. Given a collection title and optional description, generate 20 distinct, concise, concrete image-generation prompts tailored strictly to that exact topic. Never substitute another subject or unrelated theme. If an avoid list is provided, do not repeat or closely paraphrase any prompt in it. Return only JSON with a single key named prompts containing an array of 20 strings.",
+    JSON.stringify({
+      title: input.title,
+      ...(input.description ? { description: input.description } : {}),
+      ...(input.avoid?.length ? { avoid: input.avoid } : {}),
+    }),
+    IDEAS_RESPONSE_SCHEMA
+  );
+  const parsed = JSON.parse(output);
+  if (!Array.isArray(parsed.prompts)) {
+    throw new Error("The text model returned an invalid ideas list");
+  }
+  const prompts = parsed.prompts
+    .filter((item: unknown): item is string => typeof item === "string")
+    .map((item: string) => item.trim())
+    .filter(Boolean)
+    .slice(0, 20);
+  if (prompts.length === 0) {
+    throw new Error("The text model returned an empty ideas list");
+  }
+  return prompts;
 }
 
 function imageSize(orientation: Orientation) {

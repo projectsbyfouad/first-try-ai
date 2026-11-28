@@ -59,11 +59,9 @@ export function AppShell() {
       <aside className="hidden w-[250px] shrink-0 flex-col border-r border-line bg-paper-2/80 md:flex">
         <div className="flex items-center gap-2.5 px-5 py-5">
           <img src="/icon.png" alt="" className="h-8 w-8 rounded-lg" />
-          <img
-            src="/logo-black-text.png"
-            alt="First Try AI"
-            className="h-6 object-contain dark:invert"
-          />
+          <span className="text-lg font-semibold tracking-tight text-ink">
+            First Try AI
+          </span>
         </div>
         {/* A unique query value lets ChatPage distinguish each New Chat action
             even when the user is already on the chat route. */}

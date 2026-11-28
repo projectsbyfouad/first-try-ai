@@ -1,17 +1,21 @@
 import {
+  IconCheck,
+  IconCopy,
   IconFolderPlus,
   IconList,
+  IconPencil,
   IconPhoto,
   IconPhotoPlus,
   IconPlus,
   IconRefresh,
   IconSparkles,
+  IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
-import { ALL_IMAGES } from "../catalog/gallery";
+import type { GalleryImage } from "../catalog/gallery";
 
 type Collection = {
   id: string;
@@ -21,116 +25,77 @@ type Collection = {
   imageIds: string[];
 };
 
-// These banks provide deterministic local starter ideas. A real generator can
-// replace them later without changing the collection and picker UI contracts.
-const DINOSAUR_BANK = [
-  "A triceratops grazing in a field",
-  "A young velociraptor splashing through a creek",
-  "A brachiosaurus reaching into a misty canopy",
-  "Two stegosaurs crossing a sunlit floodplain",
-  "A parasaurolophus calling at dawn",
-  "An ankylosaurus resting beside river stones",
-  "A pteranodon gliding over chalk cliffs",
-  "A pack of gallimimus running through tall grass",
-  "A spinosaurus hunting in brackish shallows",
-  "A nest of hadrosaur eggs in ferns",
-  "A carnotaurus standing in volcanic dust",
-  "A diplodocus drinking from a quiet lake",
-  "A microraptor perched on a fallen log",
-  "A mammoth-sized titanosaur in monsoon rain",
-  "A ceratosaurus watching fireflies at dusk",
-  "A herd of iguanodon on a windswept ridge",
-  "A baby sauropod hiding under its parent",
-  "An allosaurus confronting a plated herbivore",
-  "A dimetrodon basking on red rock",
-  "A quetzalcoatlus lifting off from a beach",
-  "A compsognathus darting through undergrowth",
-  "A kentrosaurus in a fern forest",
-  "A mosasaur breaking the ocean surface",
-  "A dilophosaurus in morning fog",
-];
-
-const HARBOR_BANK = [
-  "Fishing boats tied along a weathered pier",
-  "A lighthouse cutting through sea fog",
-  "Nets drying on wooden racks at low tide",
-  "A cat sleeping on a coil of rope",
-  "Gulls circling a returning trawler",
-  "Lanterns glowing on a night market dock",
-  "A child skipping stones at the harbor wall",
-  "Rusted buoys stacked against a shed",
-  "Morning steam rising off wet planks",
-  "A red dory pulled onto black sand",
-];
-
-function pickTwenty(bank: string[], avoid: string[]) {
-  // Prefer unseen prompts while still returning a complete 20-item list when
-  // the source bank is too small to provide twenty unique choices.
-  const unused = bank.filter((p) => !avoid.includes(p));
-  const pool = unused.length >= 20 ? unused : [...unused, ...bank.filter((p) => avoid.includes(p))];
-  return pool.slice(0, 20);
-}
-
-const SEED: Collection[] = [
-  {
-    id: "c1",
-    title: "Dinosaurs",
-    description: "Brief complete sentences, prehistoric animals in natural scenes.",
-    prompts: pickTwenty(DINOSAUR_BANK, []),
-    imageIds: ["g1", "g4", "g8"],
-  },
-  {
-    id: "c2",
-    title: "Harbor hours",
-    description: "Quiet working waterfronts, dusk and fog.",
-    prompts: pickTwenty(
-      HARBOR_BANK.concat(
-        Array.from({ length: 12 }, (_, i) => `A harbor vignette ${i + 1}, quiet and specific`)
-      ),
-      []
-    ),
-    imageIds: ["g2", "g3"],
-  },
-];
-
-function bankFor(title: string, description: string) {
-  // Use lightweight topic matching to give new collections relevant examples
-  // without adding a provider request to this local starter-ideas feature.
-  const hay = `${title} ${description}`.toLowerCase();
-  if (hay.includes("dino")) return DINOSAUR_BANK;
-  if (hay.includes("harbor") || hay.includes("boat")) return HARBOR_BANK;
-  return [...DINOSAUR_BANK, ...HARBOR_BANK];
-}
-
-function uid() {
-  return Math.random().toString(36).slice(2, 9);
-}
-
 export function IdeasPage() {
   // Collection, prompt, and image assignments are local page state; selected
   // image IDs are kept in Sets so repeated toggles stay unique and inexpensive.
-  const [collections, setCollections] = useState<Collection[]>(SEED);
-  const [activeId, setActiveId] = useState(SEED[0].id);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [activeId, setActiveId] = useState<string>("");
   const [tab, setTab] = useState<"prompts" | "images">("prompts");
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [alsoTo, setAlsoTo] = useState<Set<string>>(new Set());
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [allImages, setAllImages] = useState<GalleryImage[]>([]);
+  // Track which prompt row just succeeded so the copy button can show brief feedback.
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    // Load persisted collections on mount so navigating away and returning
+    // restores previously generated idea lists and image assignments.
+    let cancelled = false;
+    fetch("/api/collections")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Could not load collections"))))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.collections)) return;
+        setCollections(data.collections);
+        if (data.collections.length > 0) {
+          setActiveId((prev) => prev || data.collections[0].id);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Could not load collections");
+        }
+      });
+    fetch("/api/images?limit=100&offset=0")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Could not load images"))))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.images)) return;
+        setAllImages(
+          data.images.map((image: GalleryImage) => ({
+            ...image,
+            prompt: image.prompt ?? "",
+            generatedAt: new Date(image.generatedAt),
+          }))
+        );
+      })
+      .catch(() => {
+        // Non-fatal on initial load; picker will retry when opened.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const active = collections.find((c) => c.id === activeId) ?? collections[0];
   const activeImages = useMemo(
-    () => ALL_IMAGES.filter((img) => active?.imageIds.includes(img.id)),
-    [active]
+    () => allImages.filter((img) => active?.imageIds.includes(img.id)),
+    [active, allImages]
   );
-  const detail = ALL_IMAGES.find((img) => img.id === detailId) ?? null;
+  const detail = allImages.find((img) => img.id === detailId) ?? null;
 
   function collectionCaption(imageId: string) {
-    // Show the image's full collection membership in both the collection view
-    // and picker so users can add it elsewhere without losing its context.
+    // Show the image's full collection membership in the picker so users can
+    // add it elsewhere without losing its context.
     const titles = collections
       .filter((collection) => collection.imageIds.includes(imageId))
       .map((collection) => collection.title);
@@ -145,30 +110,124 @@ export function IdeasPage() {
     setPickerOpen(true);
   }
 
-  function generateList(title: string, description: string, avoid: string[]) {
-    // Mix topic-specific starters with title-derived fallbacks, then exclude
-    // existing prompts to make regeneration feel distinct.
-    const bank = bankFor(title, description);
-    const extra = Array.from({ length: 20 }, (_, i) => {
-      const subject = title.trim() || "scene";
-      return `A ${subject.toLowerCase()} study ${i + 1}, seen in natural light`;
-    });
-    return pickTwenty([...bank, ...extra], avoid);
+  async function copyPrompt(prompt: string, index: number) {
+    // Copy the prompt text to the clipboard and briefly swap the icon to a check.
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedIndex(index);
+      window.setTimeout(() => {
+        setCopiedIndex((prev) => (prev === index ? null : prev));
+      }, 1500);
+    } catch {
+      // Ignore clipboard permission errors when the browser blocks programmatic copy.
+    }
   }
 
-  function createCollection() {
-    // Simulate the asynchronous generation step so loading UI and interaction
-    // timing match the provider-backed behavior this page is designed for.
-    const title = newTitle.trim();
-    if (!title) return;
+  async function fetchPrompts(title: string, description: string, avoid: string[]) {
+    // Request topic-specific prompts from the server's text model, passing any
+    // existing prompts in `avoid` so regeneration produces distinct ideas.
+    const response = await fetch("/api/ideas/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, description, avoid }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data.prompts)) {
+      throw new Error(data.error || "Could not generate ideas");
+    }
+    return data.prompts as string[];
+  }
+
+  function openEditModal() {
+    if (!active) return;
+    setEditTitle(active.title);
+    setEditDesc(active.description);
+    setError(null);
+    setEditing(true);
+  }
+
+  async function saveCollectionEdit() {
+    // Persist title and description changes for the active collection without
+    // regenerating its prompts.
+    const title = editTitle.trim();
+    if (!active || !title || busy) return;
+    const description = editDesc.trim();
     setBusy(true);
-    window.setTimeout(() => {
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${active.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Could not update collection");
+      }
+      setCollections((prev) =>
+        prev.map((c) => (c.id === active.id ? { ...c, title: data.title ?? title, description: data.description ?? description } : c))
+      );
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update collection");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteActiveCollection() {
+    // Remove the active collection and select the next available one.
+    if (!active || busy) return;
+    const targetId = active.id;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${targetId}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Could not delete collection");
+      }
+      setCollections((prev) => {
+        const remaining = prev.filter((c) => c.id !== targetId);
+        setActiveId(remaining[0]?.id ?? "");
+        return remaining;
+      });
+      setConfirmDelete(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete collection");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createCollection() {
+    // Generate the initial 20 prompts from the LLM before adding the collection
+    // so failed requests keep the modal open with the user's input intact.
+    const title = newTitle.trim();
+    if (!title || busy) return;
+    const description = newDesc.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      const prompts = await fetchPrompts(title, description, []);
+      const saveResponse = await fetch("/api/collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description, prompts }),
+      });
+      const saved = await saveResponse.json().catch(() => ({}));
+      if (!saveResponse.ok || !saved.id) {
+        throw new Error(saved.error || "Could not save collection");
+      }
       const col: Collection = {
-        id: uid(),
-        title,
-        description: newDesc.trim(),
-        prompts: generateList(title, newDesc, []),
-        imageIds: [],
+        id: saved.id,
+        title: saved.title,
+        description: saved.description ?? "",
+        prompts: saved.prompts ?? prompts,
+        imageIds: saved.imageIds ?? [],
       };
       setCollections((prev) => [col, ...prev]);
       setActiveId(col.id);
@@ -176,22 +235,38 @@ export function IdeasPage() {
       setCreating(false);
       setNewTitle("");
       setNewDesc("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate ideas");
+    } finally {
       setBusy(false);
-    }, 450);
+    }
   }
 
-  function regenerate() {
-    // Pass the current prompts as exclusions so the next list does not simply
-    // repeat the collection's existing suggestions.
-    if (!active) return;
+  async function regenerate() {
+    // Pass the current prompts as exclusions so the LLM returns a fresh set
+    // rather than repeating the collection's existing suggestions.
+    if (!active || busy) return;
     setBusy(true);
-    window.setTimeout(() => {
-      const next = generateList(active.title, active.description, active.prompts);
+    setError(null);
+    try {
+      const next = await fetchPrompts(active.title, active.description, active.prompts);
+      const saveResponse = await fetch(`/api/collections/${active.id}/prompts`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompts: next }),
+      });
+      const saved = await saveResponse.json().catch(() => ({}));
+      if (!saveResponse.ok) {
+        throw new Error(saved.error || "Could not save regenerated prompts");
+      }
       setCollections((prev) =>
-        prev.map((c) => (c.id === active.id ? { ...c, prompts: next } : c))
+        prev.map((c) => (c.id === active.id ? { ...c, prompts: saved.prompts ?? next } : c))
       );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not regenerate ideas");
+    } finally {
       setBusy(false);
-    }, 450);
+    }
   }
 
   function togglePick(id: string) {
@@ -203,24 +278,38 @@ export function IdeasPage() {
     });
   }
 
-  function applyPicker() {
+  async function applyPicker() {
     // Apply selected images to the current collection and any optional targets
     // in one state update, avoiding duplicate IDs in each collection.
     if (!active || picked.size === 0) return;
     const ids = [...picked];
     const targets = new Set([active.id, ...alsoTo]);
-    setCollections((prev) =>
-      prev.map((c) => {
-        if (!targets.has(c.id)) return c;
-        const merged = [...c.imageIds];
-        for (const id of ids) if (!merged.includes(id)) merged.push(id);
-        return { ...c, imageIds: merged };
-      })
-    );
-    setPickerOpen(false);
-    setPicked(new Set());
-    setAlsoTo(new Set());
-    setTab("images");
+    setError(null);
+    try {
+      const response = await fetch("/api/collections/images", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ collectionIds: [...targets], imageIds: ids }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Could not save collection images");
+      }
+      setCollections((prev) =>
+        prev.map((c) => {
+          if (!targets.has(c.id)) return c;
+          const merged = [...c.imageIds];
+          for (const id of ids) if (!merged.includes(id)) merged.push(id);
+          return { ...c, imageIds: merged };
+        })
+      );
+      setPickerOpen(false);
+      setPicked(new Set());
+      setAlsoTo(new Set());
+      setTab("images");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save collection images");
+    }
   }
 
   return (
@@ -260,20 +349,46 @@ export function IdeasPage() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
             <h1 className="truncate font-serif text-2xl">{active?.title ?? "Ideas"}</h1>
             <p className="truncate text-[12px] text-ink-muted">
               {active?.description || "Title goes to the LLM · description is optional context"}
             </p>
           </div>
-          <button
-            onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
-          >
-            <IconPlus size={14} stroke={1.75} />
-            New
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {active && (
+              <>
+                <button
+                  type="button"
+                  onClick={openEditModal}
+                  aria-label="Edit collection"
+                  title="Rename or edit description"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:bg-raised"
+                >
+                  <IconPencil size={14} stroke={1.75} />
+                  <span className="hidden sm:inline">Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  aria-label="Delete collection"
+                  title="Delete collection"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs text-danger hover:bg-danger/10"
+                >
+                  <IconTrash size={14} stroke={1.75} />
+                  <span className="hidden sm:inline">Delete</span>
+                </button>
+              </>
+            )}
+            <button
+              onClick={() => setCreating(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
+            >
+              <IconPlus size={14} stroke={1.75} />
+              New
+            </button>
+          </div>
         </div>
 
         <div className="flex gap-1 border-b border-line px-4 pt-3">
@@ -292,6 +407,13 @@ export function IdeasPage() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {error && (
+            <div className="mx-auto mt-4 w-full max-w-[1000px] px-4">
+              <div className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-sm text-danger">
+                {error}
+              </div>
+            </div>
+          )}
           {tab === "prompts" && active && (
             <div className="mx-auto w-full max-w-[1000px] px-4 py-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -311,10 +433,23 @@ export function IdeasPage() {
                 {active.prompts.map((p, i) => (
                   <li
                     key={`${p}-${i}`}
-                    className="flex gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
+                    className="flex items-start gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
                   >
-                    <span className="w-6 shrink-0 text-[11px] text-ink-muted">{i + 1}</span>
-                    <span className="text-sm">{p}</span>
+                    <span className="w-6 shrink-0 pt-0.5 text-[11px] text-ink-muted">{i + 1}</span>
+                    <span className="min-w-0 flex-1 text-sm">{p}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyPrompt(p, i)}
+                      aria-label={copiedIndex === i ? "Copied prompt" : "Copy prompt"}
+                      title={copiedIndex === i ? "Copied" : "Copy prompt"}
+                      className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-paper hover:text-ink"
+                    >
+                      {copiedIndex === i ? (
+                        <IconCheck size={16} stroke={1.75} />
+                      ) : (
+                        <IconCopy size={16} stroke={1.75} />
+                      )}
+                    </button>
                   </li>
                 ))}
               </ol>
@@ -355,7 +490,6 @@ export function IdeasPage() {
                 <ImageMasonry
                   images={activeImages}
                   onSelect={setDetailId}
-                  captionForImage={(image) => collectionCaption(image.id)}
                 />
               )}
             </div>
@@ -415,6 +549,86 @@ export function IdeasPage() {
         </div>
       )}
 
+      {editing && active && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/40 p-4" onClick={() => setEditing(false)}>
+          <form
+            className="w-full max-w-md rounded-3xl border border-line bg-paper p-5"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveCollectionEdit();
+            }}
+          >
+            <h2 className="font-serif text-2xl">Edit collection</h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              Update the title or description for this idea page.
+            </p>
+            <label className="mt-4 block text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              Title
+              <input
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink outline-none focus:border-indigo"
+              />
+            </label>
+            <label className="mt-3 block text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              Description <span className="normal-case tracking-normal">(optional)</span>
+              <textarea
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                rows={3}
+                className="mt-1 w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink outline-none focus:border-indigo"
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditing(false)} className="rounded-full px-4 py-2 text-sm">
+                Cancel
+              </button>
+              <button
+                disabled={!editTitle.trim() || busy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white disabled:opacity-40"
+              >
+                {busy ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {confirmDelete && active && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/40 p-4" onClick={() => setConfirmDelete(false)}>
+          <div
+            className="w-full max-w-sm rounded-3xl border border-line bg-paper p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-serif text-2xl">Delete collection?</h2>
+            <p className="mt-2 text-sm text-ink-muted">
+              This will permanently remove <span className="font-medium text-ink">{active.title}</span> and its
+              generated prompts. Gallery images will not be deleted.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded-full px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={deleteActiveCollection}
+                className="inline-flex items-center gap-1.5 rounded-full bg-danger px-4 py-2 text-sm text-white disabled:opacity-40"
+              >
+                <IconTrash size={15} stroke={1.75} />
+                {busy ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* The full-screen picker gives the masonry grid room while the footer
           keeps multi-collection assignment actions available. */}
       {pickerOpen && active && (
@@ -437,7 +651,7 @@ export function IdeasPage() {
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <ImageMasonry
-              images={ALL_IMAGES}
+              images={allImages}
               selectable
               selectedIds={picked}
               onSelect={togglePick}
