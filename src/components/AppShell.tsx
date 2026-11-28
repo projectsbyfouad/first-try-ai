@@ -91,7 +91,6 @@ export function AppShell() {
               }
             >
               <span className="block truncate text-[13px] font-medium">{chat.title}</span>
-              <span className="text-[11px] opacity-70">{displayUpdated(chat.updated)}</span>
             </NavLink>
           ))}
           {recentChats.length === 0 && (
@@ -189,16 +188,4 @@ export function AppShell() {
       </div>
     </div>
   );
-}
-
-function displayUpdated(value: string) {
-  // Convert the server timestamp into compact relative text for the narrow
-  // sidebar, falling back to the original value if it is not parseable.
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return value;
-  const elapsed = Math.max(0, Date.now() - timestamp);
-  if (elapsed < 60_000) return "Just now";
-  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
-  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
-  return new Date(timestamp).toLocaleDateString();
 }
