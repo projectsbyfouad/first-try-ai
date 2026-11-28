@@ -71,28 +71,6 @@ function pickTwenty(bank: string[], avoid: string[]) {
   return pool.slice(0, 20);
 }
 
-const SEED: Collection[] = [
-  {
-    id: "c1",
-    title: "Dinosaurs",
-    description: "Brief complete sentences, prehistoric animals in natural scenes.",
-    prompts: pickTwenty(DINOSAUR_BANK, []),
-    imageIds: ["g1", "g4", "g8"],
-  },
-  {
-    id: "c2",
-    title: "Harbor hours",
-    description: "Quiet working waterfronts, dusk and fog.",
-    prompts: pickTwenty(
-      HARBOR_BANK.concat(
-        Array.from({ length: 12 }, (_, i) => `A harbor vignette ${i + 1}, quiet and specific`)
-      ),
-      []
-    ),
-    imageIds: ["g2", "g3"],
-  },
-];
-
 function bankFor(title: string, description: string) {
   // Use lightweight topic matching to give new collections relevant examples
   // without adding a provider request to this local starter-ideas feature.
@@ -109,8 +87,8 @@ function uid() {
 export function IdeasPage() {
   // Collection, prompt, and image assignments are local page state; selected
   // image IDs are kept in Sets so repeated toggles stay unique and inexpensive.
-  const [collections, setCollections] = useState<Collection[]>(SEED);
-  const [activeId, setActiveId] = useState(SEED[0].id);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [activeId, setActiveId] = useState<string>("");
   const [tab, setTab] = useState<"prompts" | "images">("prompts");
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");

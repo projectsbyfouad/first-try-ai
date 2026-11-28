@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODELS } from "../catalog/models";
@@ -83,7 +83,18 @@ describe("core page flows", () => {
   });
 
   it("creates an expert batch from the submitted prompt and retains the textbox value", async () => {
-    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      return response({
+        images: (body.modelIds as string[]).map((modelId, index) => ({
+          id: `gen-${index + 1}`,
+          modelId,
+          url: `/files/gen-${index + 1}.png`,
+        })),
+        errors: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
     render(<ExpertPage />);
 
     const prompt = "A glass greenhouse above the clouds at sunrise";
@@ -91,12 +102,17 @@ describe("core page flows", () => {
     fireEvent.change(textbox, { target: { value: prompt } });
     fireEvent.click(screen.getByRole("button", { name: /Generate with/ }));
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(701);
+    await waitFor(() => {
+      expect(screen.getAllByText("Submitted prompt for this batch")).toHaveLength(1);
     });
 
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/images/generate",
+      expect.objectContaining({
+        method: "POST",
+      })
+    );
     expect(textbox).toHaveValue(prompt);
-    expect(screen.getAllByText("Submitted prompt for this batch")).toHaveLength(3);
     expect(screen.getAllByText(prompt)).toHaveLength(2);
   });
 

@@ -33,41 +33,6 @@ type RetryRequest =
   | { kind: "optimize"; prompt: string }
   | { kind: "generate"; prompt: string; batchId?: string };
 
-// Expert mode currently demonstrates prompt batching with local sample images;
-// keep its preview assets separate from the server-backed Chat gallery.
-const PLACEHOLDERS = [
-  "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800&q=80",
-  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=800&q=80",
-  "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=800&q=80",
-  "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=800&q=80",
-  "https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=800&q=80",
-  "https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=800&q=80",
-];
-
-const SEED: Batch[] = [
-  {
-    id: "b1",
-    prompt:
-      "A ceramic fox figurine on a sunlit windowsill, dust motes in the air, shallow depth of field, warm Kodachrome color.",
-    lastGeneratedAt: Date.now() - 1000 * 60 * 40,
-    images: [
-      { id: "i1", modelId: "gpt-image-2.6-flare", url: PLACEHOLDERS[1], generatedAt: "Today, 2:14 PM" },
-      { id: "i2", modelId: "nano-banana-2.1", url: PLACEHOLDERS[4], generatedAt: "Today, 2:14 PM" },
-    ],
-  },
-  {
-    id: "b2",
-    prompt:
-      "Neon noodle stall in rain, steam rising off broth, wet asphalt reflections, cinematic night photography.",
-    lastGeneratedAt: Date.now() - 1000 * 60 * 60 * 26,
-    images: [
-      { id: "i3", modelId: "gpt-image-2.6-sunburst", url: PLACEHOLDERS[0], generatedAt: "Yesterday, 8:02 PM" },
-      { id: "i4", modelId: "nano-banana-2-lite", url: PLACEHOLDERS[2], generatedAt: "Yesterday, 8:02 PM" },
-      { id: "i5", modelId: "nano-banana-2.1", url: PLACEHOLDERS[5], generatedAt: "Yesterday, 8:02 PM" },
-    ],
-  },
-];
-
 function modelLabel(id: string) {
   // Resolve IDs through the shared catalog so labels stay consistent with the
   // model picker even when a batch contains a legacy model ID.
@@ -87,13 +52,24 @@ export function ExpertPage() {
   const { models } = useConfig();
   const [prompt, setPrompt] = useState("");
   const [selected, setSelected] = useState<string[]>([...DEFAULT_MODEL_IDS]);
-  const [batches, setBatches] = useState<Batch[]>(SEED);
+  const [batches, setBatches] = useState<Batch[]>([]);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizedPreview, setOptimizedPreview] = useState<OptimizedPreview | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [operationError, setOperationError] = useState("");
   const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
   const [modelsOpen, setModelsOpen] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    // Allow dismissing the full-screen image preview with Escape.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLightboxUrl(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxUrl]);
 
   useEffect(() => {
     // The server can disable models when a provider key is missing. Preserve
@@ -145,20 +121,7 @@ export function ExpertPage() {
     }, 500);
   }
 
-  function addImages(existing: ImageResult[], modelIds: string[]): ImageResult[] {
-    // Extend the batch rather than replacing earlier results so each prompt
-    // remains a comparison history across repeated generation runs.
-    const stamp = nowLabel();
-    const extras = modelIds.map((modelId, i) => ({
-      id: uid(),
-      modelId,
-      url: PLACEHOLDERS[(existing.length + i) % PLACEHOLDERS.length],
-      generatedAt: stamp,
-    }));
-    return [...existing, ...extras];
-  }
-
-  function generate(fromPrompt?: string, existingBatchId?: string) {
+  async function generate(fromPrompt?: string, existingBatchId?: string) {
     // Reuse a batch for the same prompt (or an explicit retry) so repeated
     // runs remain grouped together and the changed batch can move to the top.
     // Leave the composer untouched: the created batch also displays a labeled
@@ -172,15 +135,39 @@ export function ExpertPage() {
     setOperationError("");
     setRetryRequest(null);
     setBusyId(matchId ?? "new");
-    window.setTimeout(() => {
-      try {
+    try {
+      const response = await fetch("/api/images/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: text,
+          orientation: "square",
+          modelIds: selected,
+          source: "expert",
+          sourceId: matchId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Image generation failed.");
+
+      const stamp = nowLabel();
+      const generated: ImageResult[] = (data.images ?? []).map(
+        (img: { id?: string; modelId: string; url: string }) => ({
+          id: img.id ?? uid(),
+          modelId: img.modelId,
+          url: img.url,
+          generatedAt: stamp,
+        })
+      );
+
+      if (generated.length > 0) {
         setBatches((prev) => {
           const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
           if (idx >= 0) {
             const batch = prev[idx];
             const updated: Batch = {
               ...batch,
-              images: addImages(batch.images, selected),
+              images: [...batch.images, ...generated],
               lastGeneratedAt: Date.now(),
             };
             return [updated, ...prev.filter((_, i) => i !== idx)];
@@ -189,17 +176,26 @@ export function ExpertPage() {
             id: uid(),
             prompt: text,
             lastGeneratedAt: Date.now(),
-            images: addImages([], selected),
+            images: generated,
           };
           return [created, ...prev];
         });
-      } catch (error) {
-        setOperationError(error instanceof Error ? error.message : "Image generation failed.");
-        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
-      } finally {
-        setBusyId(null);
       }
-    }, 700);
+
+      if (data.errors?.length) {
+        setOperationError(
+          `Some models failed: ${data.errors
+            .map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`)
+            .join("; ")}`
+        );
+        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+      }
+    } catch (error) {
+      setOperationError(error instanceof Error ? error.message : "Image generation failed.");
+      setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+    } finally {
+      setBusyId(null);
+    }
   }
 
   function retryOperation() {
@@ -422,7 +418,14 @@ export function ExpertPage() {
                         key={img.id}
                         className="overflow-hidden rounded-2xl border border-line bg-paper-2"
                       >
-                        <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxUrl(img.url)}
+                          aria-label="View full size image"
+                          className="block w-full cursor-zoom-in"
+                        >
+                          <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                        </button>
                         <figcaption className="px-3 py-2">
                           <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
                           <div className="text-[11px] text-ink-muted">{img.generatedAt}</div>
@@ -436,6 +439,31 @@ export function ExpertPage() {
           </div>
         </div>
       </main>
+
+      {lightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Generated image preview"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            aria-label="Close image preview"
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
+          >
+            <IconX size={20} stroke={1.75} />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Generated image full screen"
+            className="max-h-full max-w-full object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
 
       {modelsOpen && (
         <div className="fixed inset-0 z-20 flex bg-ink/30 lg:hidden" onClick={() => setModelsOpen(false)}>

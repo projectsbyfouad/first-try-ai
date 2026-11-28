@@ -315,10 +315,13 @@ app.put("/api/chats/:id", async (req, res) => {
     return res.status(400).json({ error: "Invalid orientation" });
   }
   try {
+    // Only bump updated_at when messages actually change so opening, renaming,
+    // or archiving a thread does not reorder it above threads with newer messages.
     const { rows } = await pool.query(
       `UPDATE chat_threads
        SET title = $2, archived = $3, orientation = $4, survey_length = $5,
-           idea = $6, revision = $7, messages = $8::jsonb, updated_at = now()
+           idea = $6, revision = $7, messages = $8::jsonb,
+           updated_at = CASE WHEN messages IS DISTINCT FROM $8::jsonb THEN now() ELSE updated_at END
        WHERE id = $1
        RETURNING updated_at`,
       [
