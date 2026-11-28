@@ -88,8 +88,8 @@ export function IdeasPage() {
   const detail = allImages.find((img) => img.id === detailId) ?? null;
 
   function collectionCaption(imageId: string) {
-    // Show the image's full collection membership in both the collection view
-    // and picker so users can add it elsewhere without losing its context.
+    // Show the image's full collection membership in the picker so users can
+    // add it elsewhere without losing its context.
     const titles = collections
       .filter((collection) => collection.imageIds.includes(imageId))
       .map((collection) => collection.title);
@@ -394,7 +394,6 @@ export function IdeasPage() {
                 <ImageMasonry
                   images={activeImages}
                   onSelect={setDetailId}
-                  captionForImage={(image) => collectionCaption(image.id)}
                 />
               )}
             </div>
