@@ -18,7 +18,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
-import { DEFAULT_MODEL_IDS } from "../catalog/models";
+import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
 type SurveyRequest = {
@@ -493,11 +493,17 @@ export function ChatPage() {
       setStage("orientation");
       return false;
     }
+    const isRevision = Boolean(revisionText.trim());
+    const maxQuestions = isRevision ? 2 : surveyLength;
     const loadingId = uid();
     setSurveyError("");
     setMessages((prev) => [
       ...prev,
-      { id: loadingId, role: "assistant", text: index === 0 ? "Preparing your survey…" : "Choosing the next question…" },
+      {
+        id: loadingId,
+        role: "assistant",
+        text: index === 0 ? (isRevision ? "Reviewing your revision…" : "Preparing your survey…") : "Choosing the next question…",
+      },
     ]);
     setStage("thinking");
     try {
@@ -509,16 +515,29 @@ export function ChatPage() {
           orientation,
           answers,
           questionNumber: index + 1,
-          totalQuestions: surveyLength,
+          totalQuestions: maxQuestions,
           revision: revisionText,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not prepare the survey.");
+      if (isRevision && data.done) {
+        setMessages((prev) => prev.filter((m) => m.id !== loadingId));
+        await prepareOptimizedPrompt({ idea: subject, orientation, answers, revision: revisionText });
+        return true;
+      }
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== loadingId),
         ...(index === 0
-          ? [{ id: uid(), role: "assistant" as const, text: `Great — I’ll ask ${surveyLength} questions tailored to your idea. First one:` }]
+          ? [
+              {
+                id: uid(),
+                role: "assistant" as const,
+                text: isRevision
+                  ? "Got it — I have a quick clarifying question about your revision:"
+                  : `Great — I’ll ask ${surveyLength} questions tailored to your idea. First one:`,
+              },
+            ]
           : []),
         { id: uid(), role: "survey", question: data.question, options: data.options },
       ]);
@@ -604,8 +623,9 @@ export function ChatPage() {
     const answers = [...surveyAnswers, { question: survey.question, answer }];
     setSurveyAnswers(answers);
     setMessages((prev) => [...prev, { id: uid(), role: "user", text: answer }]);
+    const maxQuestions = revision.trim() ? 2 : surveyLength;
     const nextIndex = surveyIndex + 1;
-    if (nextIndex < surveyLength) {
+    if (nextIndex < maxQuestions) {
       await askSurveyQuestion(idea, revision, answers, nextIndex);
       return;
     }
@@ -1324,7 +1344,8 @@ function MessageBubble({
             <img src={url} alt="" className={`w-full object-cover ${aspect}`} />
           </button>
           <figcaption className="px-3 py-2 text-[11px] text-ink-muted">
-            {message.models[i] ?? message.models[0]}
+            {/* Map internal model IDs to their formal display names for the image caption. */}
+            {modelDisplayName(message.models[i] ?? message.models[0])}
           </figcaption>
         </figure>
       ))}
@@ -1334,6 +1355,11 @@ function MessageBubble({
 
 function uid() {
   return Math.random().toString(36).slice(2, 9);
+}
+
+// Resolve a model ID to its formal catalog name, falling back to the raw ID if unknown.
+function modelDisplayName(id: string) {
+  return MODELS.find((model) => model.id === id)?.name ?? id;
 }
 
 function errorMessage(error: unknown) {
