@@ -407,6 +407,92 @@ app.post("/api/images/generate", async (req, res) => {
   res.json({ images, errors });
 });
 
+app.get("/api/expert/batches", async (_req, res) => {
+  // Return expert mode prompt batches ordered by most recent generation, with
+  // their associated gallery images attached in chronological order.
+  try {
+    const { rows } = await pool.query(
+      `SELECT b.id, b.prompt, b.last_generated_at,
+              COALESCE(
+                json_agg(
+                  json_build_object(
+                    'id', i.id,
+                    'modelId', i.model_id,
+                    'url', '/api/images/file/' || i.relative_path,
+                    'generatedAt', i.created_at
+                  )
+                  ORDER BY i.created_at ASC
+                ) FILTER (WHERE i.id IS NOT NULL),
+                '[]'::json
+              ) AS images
+       FROM expert_batches b
+       LEFT JOIN images i
+         ON i.source = 'expert' AND i.source_id = b.id::text
+       GROUP BY b.id
+       ORDER BY b.last_generated_at DESC`
+    );
+    res.json({
+      batches: rows.map((row) => ({
+        id: row.id,
+        prompt: row.prompt,
+        lastGeneratedAt: new Date(row.last_generated_at).getTime(),
+        images: row.images,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not load expert batches" });
+  }
+});
+
+app.post("/api/expert/batches", async (req, res) => {
+  // Create a persistent batch record before image generation so generated
+  // images can reference this batch UUID via source_id.
+  const prompt = String(req.body?.prompt ?? "").trim();
+  if (!prompt) return res.status(400).json({ error: "Prompt is required" });
+  const id = randomUUID();
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO expert_batches (id, prompt)
+       VALUES ($1, $2)
+       RETURNING id, prompt, last_generated_at`,
+      [id, prompt]
+    );
+    const row = rows[0];
+    res.status(201).json({
+      id: row.id,
+      prompt: row.prompt,
+      lastGeneratedAt: new Date(row.last_generated_at).getTime(),
+      images: [],
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not create expert batch" });
+  }
+});
+
+app.put("/api/expert/batches/:id", async (req, res) => {
+  // Update last_generated_at when new images are added to an existing batch so
+  // it stays at the top of the list across page reloads and redeploys.
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid batch id" });
+  try {
+    const { rows } = await pool.query(
+      `UPDATE expert_batches
+       SET last_generated_at = now()
+       WHERE id = $1
+       RETURNING id, prompt, last_generated_at`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ error: "Batch not found" });
+    const row = rows[0];
+    res.json({
+      id: row.id,
+      prompt: row.prompt,
+      lastGeneratedAt: new Date(row.last_generated_at).getTime(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not update expert batch" });
+  }
+});
+
 app.get("/api/chats", async (_req, res) => {
   // Return lightweight summaries in recency order; the correlated count lets
   // the delete confirmation explain whether gallery images will be affected.

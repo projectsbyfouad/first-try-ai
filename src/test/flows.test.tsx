@@ -83,7 +83,15 @@ describe("core page flows", () => {
   });
 
   it("creates an expert batch from the submitted prompt and retains the textbox value", async () => {
-    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+      if (url === "/api/expert/batches" && (!init?.method || init.method === "GET")) {
+        return response({ batches: [] });
+      }
+      if (url === "/api/expert/batches" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        return response({ id: "batch-1", prompt: body.prompt, lastGeneratedAt: Date.now(), images: [] });
+      }
       const body = JSON.parse(String(init?.body ?? "{}"));
       return response({
         images: (body.modelIds as string[]).map((modelId, index) => ({

@@ -39,8 +39,9 @@ function modelLabel(id: string) {
   return MODELS.find((m) => m.id === id)?.name ?? id;
 }
 
-function nowLabel() {
-  return new Date().toLocaleString(undefined, {
+function formatStamp(value?: string | number) {
+  const date = value ? new Date(value) : new Date();
+  return date.toLocaleString(undefined, {
     hour: "numeric",
     minute: "2-digit",
     month: "short",
@@ -72,6 +73,32 @@ export function ExpertPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxUrl]);
+
+  useEffect(() => {
+    // Load persisted expert batches from the server so prompt history and
+    // generated images survive page reloads and redeploys.
+    let cancelled = false;
+    fetch("/api/expert/batches")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed to load batches"))))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.batches)) return;
+        setBatches(
+          data.batches.map((b: Batch) => ({
+            ...b,
+            images: (b.images ?? []).map((img) => ({
+              ...img,
+              generatedAt: formatStamp(img.generatedAt),
+            })),
+          }))
+        );
+      })
+      .catch(() => {
+        // Ignore initial load errors so the user can still compose new prompts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     // The server can disable models when a provider key is missing. Preserve
@@ -138,6 +165,18 @@ export function ExpertPage() {
     setRetryRequest(null);
     setBusyId(matchId ?? "new");
     try {
+      let batchId = matchId;
+      if (!batchId) {
+        const batchRes = await fetch("/api/expert/batches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: text }),
+        });
+        const batchData = await batchRes.json();
+        if (!batchRes.ok) throw new Error(batchData.error || "Could not create batch.");
+        batchId = batchData.id;
+      }
+
       const response = await fetch("/api/images/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -146,13 +185,13 @@ export function ExpertPage() {
           orientation,
           modelIds: selected,
           source: "expert",
-          sourceId: matchId,
+          sourceId: batchId,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Image generation failed.");
 
-      const stamp = nowLabel();
+      const stamp = formatStamp();
       const generated: ImageResult[] = (data.images ?? []).map(
         (img: { id?: string; modelId: string; url: string }) => ({
           id: img.id ?? uid(),
@@ -163,8 +202,11 @@ export function ExpertPage() {
       );
 
       if (generated.length > 0) {
+        if (matchId && batchId) {
+          fetch(`/api/expert/batches/${batchId}`, { method: "PUT" }).catch(() => {});
+        }
         setBatches((prev) => {
-          const idx = matchId ? prev.findIndex((b) => b.id === matchId) : -1;
+          const idx = prev.findIndex((b) => b.id === batchId);
           if (idx >= 0) {
             const batch = prev[idx];
             const updated: Batch = {
@@ -175,7 +217,7 @@ export function ExpertPage() {
             return [updated, ...prev.filter((_, i) => i !== idx)];
           }
           const created: Batch = {
-            id: uid(),
+            id: batchId ?? uid(),
             prompt: text,
             lastGeneratedAt: Date.now(),
             images: generated,
