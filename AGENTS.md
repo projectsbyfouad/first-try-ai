@@ -21,3 +21,7 @@ These standards apply to the entire repository, including the React app, API ser
 - When adding or modifying a feature, update documentation for the affected flow and any related API, persistence, or UI contracts.
 - Preserve existing behavior unless the task explicitly asks to change it, and verify comments against the actual implementation.
 - Run `npm run build` after TypeScript or UI changes and `git diff --check` before finishing.
+
+## Git instructions
+
+- Before beginning any edits, create a new branch and place all edits on that branch.
