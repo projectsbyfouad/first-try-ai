@@ -325,6 +325,54 @@ app.post("/api/collections", async (req, res) => {
   }
 });
 
+app.patch("/api/collections/:id", async (req, res) => {
+  // Update a collection's title and/or description without touching its prompts or images.
+  const { title, description } = req.body ?? {};
+  if (title !== undefined && (typeof title !== "string" || !title.trim())) {
+    return res.status(400).json({ error: "A collection title cannot be empty" });
+  }
+  if (description !== undefined && typeof description !== "string") {
+    return res.status(400).json({ error: "Description must be a string" });
+  }
+  if (title === undefined && description === undefined) {
+    return res.status(400).json({ error: "Provide title or description to update" });
+  }
+
+  try {
+    const existing = await pool.query(
+      "SELECT id, title, description FROM collections WHERE id = $1",
+      [req.params.id]
+    );
+    if (!existing.rowCount) {
+      return res.status(404).json({ error: "Collection not found" });
+    }
+    const current = existing.rows[0] as { id: string; title: string; description: string };
+    const nextTitle = title !== undefined ? title.trim() : current.title;
+    const nextDesc = description !== undefined ? description.trim() : current.description;
+
+    await pool.query(
+      "UPDATE collections SET title = $1, description = $2 WHERE id = $3",
+      [nextTitle, nextDesc, req.params.id]
+    );
+    res.json({ id: req.params.id, title: nextTitle, description: nextDesc });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not update collection" });
+  }
+});
+
+app.delete("/api/collections/:id", async (req, res) => {
+  // Delete a collection; cascading foreign keys clean up its prompts and image links.
+  try {
+    const result = await pool.query("DELETE FROM collections WHERE id = $1", [req.params.id]);
+    if (!result.rowCount) {
+      return res.status(404).json({ error: "Collection not found" });
+    }
+    res.status(204).end();
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not delete collection" });
+  }
+});
+
 app.put("/api/collections/:id/prompts", async (req, res) => {
   // Replace a collection's prompt list in a transaction when regenerating.
   const { prompts } = req.body ?? {};

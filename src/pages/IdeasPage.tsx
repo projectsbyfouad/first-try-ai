@@ -3,11 +3,13 @@ import {
   IconCopy,
   IconFolderPlus,
   IconList,
+  IconPencil,
   IconPhoto,
   IconPhotoPlus,
   IconPlus,
   IconRefresh,
   IconSparkles,
+  IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { useEffect, useMemo, useState } from "react";
@@ -32,6 +34,10 @@ export function IdeasPage() {
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -131,6 +137,70 @@ export function IdeasPage() {
       throw new Error(data.error || "Could not generate ideas");
     }
     return data.prompts as string[];
+  }
+
+  function openEditModal() {
+    if (!active) return;
+    setEditTitle(active.title);
+    setEditDesc(active.description);
+    setError(null);
+    setEditing(true);
+  }
+
+  async function saveCollectionEdit() {
+    // Persist title and description changes for the active collection without
+    // regenerating its prompts.
+    const title = editTitle.trim();
+    if (!active || !title || busy) return;
+    const description = editDesc.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${active.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Could not update collection");
+      }
+      setCollections((prev) =>
+        prev.map((c) => (c.id === active.id ? { ...c, title: data.title ?? title, description: data.description ?? description } : c))
+      );
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update collection");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteActiveCollection() {
+    // Remove the active collection and select the next available one.
+    if (!active || busy) return;
+    const targetId = active.id;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${targetId}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Could not delete collection");
+      }
+      setCollections((prev) => {
+        const remaining = prev.filter((c) => c.id !== targetId);
+        setActiveId(remaining[0]?.id ?? "");
+        return remaining;
+      });
+      setConfirmDelete(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete collection");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function createCollection() {
@@ -279,20 +349,46 @@ export function IdeasPage() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">
             <h1 className="truncate font-serif text-2xl">{active?.title ?? "Ideas"}</h1>
             <p className="truncate text-[12px] text-ink-muted">
               {active?.description || "Title goes to the LLM · description is optional context"}
             </p>
           </div>
-          <button
-            onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
-          >
-            <IconPlus size={14} stroke={1.75} />
-            New
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {active && (
+              <>
+                <button
+                  type="button"
+                  onClick={openEditModal}
+                  aria-label="Edit collection"
+                  title="Rename or edit description"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:bg-raised"
+                >
+                  <IconPencil size={14} stroke={1.75} />
+                  <span className="hidden sm:inline">Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  aria-label="Delete collection"
+                  title="Delete collection"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs text-danger hover:bg-danger/10"
+                >
+                  <IconTrash size={14} stroke={1.75} />
+                  <span className="hidden sm:inline">Delete</span>
+                </button>
+              </>
+            )}
+            <button
+              onClick={() => setCreating(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
+            >
+              <IconPlus size={14} stroke={1.75} />
+              New
+            </button>
+          </div>
         </div>
 
         <div className="flex gap-1 border-b border-line px-4 pt-3">
@@ -450,6 +546,86 @@ export function IdeasPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {editing && active && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/40 p-4" onClick={() => setEditing(false)}>
+          <form
+            className="w-full max-w-md rounded-3xl border border-line bg-paper p-5"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveCollectionEdit();
+            }}
+          >
+            <h2 className="font-serif text-2xl">Edit collection</h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              Update the title or description for this idea page.
+            </p>
+            <label className="mt-4 block text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              Title
+              <input
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink outline-none focus:border-indigo"
+              />
+            </label>
+            <label className="mt-3 block text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+              Description <span className="normal-case tracking-normal">(optional)</span>
+              <textarea
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                rows={3}
+                className="mt-1 w-full rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink outline-none focus:border-indigo"
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditing(false)} className="rounded-full px-4 py-2 text-sm">
+                Cancel
+              </button>
+              <button
+                disabled={!editTitle.trim() || busy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white disabled:opacity-40"
+              >
+                {busy ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {confirmDelete && active && (
+        <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/40 p-4" onClick={() => setConfirmDelete(false)}>
+          <div
+            className="w-full max-w-sm rounded-3xl border border-line bg-paper p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-serif text-2xl">Delete collection?</h2>
+            <p className="mt-2 text-sm text-ink-muted">
+              This will permanently remove <span className="font-medium text-ink">{active.title}</span> and its
+              generated prompts. Gallery images will not be deleted.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded-full px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={deleteActiveCollection}
+                className="inline-flex items-center gap-1.5 rounded-full bg-danger px-4 py-2 text-sm text-white disabled:opacity-40"
+              >
+                <IconTrash size={15} stroke={1.75} />
+                {busy ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
