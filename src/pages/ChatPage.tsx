@@ -854,7 +854,6 @@ export function ChatPage() {
                           <span className="block font-medium">{model.name}</span>
                           <span className="text-[11px] text-ink-muted">
                             {model.vendor}
-                            {model.quality ? ` · quality ${model.quality}` : ""}
                           </span>
                         </span>
                         {on ? (

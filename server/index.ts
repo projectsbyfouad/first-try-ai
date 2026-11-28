@@ -9,7 +9,13 @@ import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
 import { pingRedis } from "./redis.ts";
 import { ensureVolume, filesRoot } from "./storage.ts";
-import { createSurveyQuestion, generateImage, optimizePrompt, summarizeChatTitle } from "./ai.ts";
+import {
+  createSurveyQuestion,
+  generateIdeas,
+  generateImage,
+  optimizePrompt,
+  summarizeChatTitle,
+} from "./ai.ts";
 
 const app = express();
 // Express trusts the hosting proxy for client IP/protocol information, parses
@@ -200,6 +206,186 @@ app.post("/api/chats/title", async (req, res) => {
     res.json({ title: await summarizeChatTitle(idea.trim()) });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : "Could not create a chat title" });
+  }
+});
+
+app.post("/api/ideas/generate", async (req, res) => {
+  // Generate topic-specific image prompts from the user's collection title and
+  // optional description, forwarding any existing prompts to keep regeneration fresh.
+  const { title, description, avoid } = req.body ?? {};
+  if (typeof title !== "string" || !title.trim()) {
+    return res.status(400).json({ error: "A collection title is required" });
+  }
+  if (title.length > 200) {
+    return res.status(400).json({ error: "The collection title is too long" });
+  }
+  if (description !== undefined && typeof description !== "string") {
+    return res.status(400).json({ error: "Description must be a string" });
+  }
+  if (typeof description === "string" && description.length > 1000) {
+    return res.status(400).json({ error: "The collection description is too long" });
+  }
+  const avoidList = Array.isArray(avoid)
+    ? avoid.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 60)
+    : [];
+  try {
+    const prompts = await generateIdeas({
+      title: title.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+      avoid: avoidList,
+    });
+    res.json({ prompts });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : "Could not generate ideas" });
+  }
+});
+
+app.get("/api/collections", async (_req, res) => {
+  // Load all collections with their ordered prompts and linked image IDs so
+  // the Ideas page restores user-created lists across navigation and reloads.
+  const { rows: collectionRows } = await pool.query(
+    "SELECT id, title, description FROM collections ORDER BY created_at DESC"
+  );
+  if (!collectionRows.length) {
+    return res.json({ collections: [] });
+  }
+  const { rows: promptRows } = await pool.query(
+    "SELECT collection_id, body FROM collection_prompts ORDER BY position ASC"
+  );
+  const { rows: imageRows } = await pool.query(
+    "SELECT collection_id, image_id FROM collection_images"
+  );
+
+  const promptsByCollection = new Map<string, string[]>();
+  for (const row of promptRows) {
+    const list = promptsByCollection.get(row.collection_id) ?? [];
+    list.push(row.body);
+    promptsByCollection.set(row.collection_id, list);
+  }
+
+  const imagesByCollection = new Map<string, string[]>();
+  for (const row of imageRows) {
+    const list = imagesByCollection.get(row.collection_id) ?? [];
+    list.push(row.image_id);
+    imagesByCollection.set(row.collection_id, list);
+  }
+
+  res.json({
+    collections: collectionRows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      prompts: promptsByCollection.get(row.id) ?? [],
+      imageIds: imagesByCollection.get(row.id) ?? [],
+    })),
+  });
+});
+
+app.post("/api/collections", async (req, res) => {
+  // Persist a new collection and its initial prompt list atomically so a
+  // partial failure cannot leave an empty collection without its prompts.
+  const { title, description = "", prompts } = req.body ?? {};
+  if (typeof title !== "string" || !title.trim()) {
+    return res.status(400).json({ error: "A collection title is required" });
+  }
+  if (!Array.isArray(prompts) || prompts.some((p) => typeof p !== "string" || !p.trim())) {
+    return res.status(400).json({ error: "Prompts must be an array of non-empty strings" });
+  }
+  const id = crypto.randomUUID();
+  const cleanTitle = title.trim();
+  const cleanDesc = typeof description === "string" ? description.trim() : "";
+  const cleanPrompts = prompts.map((p: string) => p.trim());
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "INSERT INTO collections (id, title, description) VALUES ($1, $2, $3)",
+      [id, cleanTitle, cleanDesc]
+    );
+    for (let i = 0; i < cleanPrompts.length; i += 1) {
+      await client.query(
+        "INSERT INTO collection_prompts (id, collection_id, body, position) VALUES ($1, $2, $3, $4)",
+        [crypto.randomUUID(), id, cleanPrompts[i], i]
+      );
+    }
+    await client.query("COMMIT");
+    res.status(201).json({
+      id,
+      title: cleanTitle,
+      description: cleanDesc,
+      prompts: cleanPrompts,
+      imageIds: [],
+    });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not save collection" });
+  } finally {
+    client.release();
+  }
+});
+
+app.put("/api/collections/:id/prompts", async (req, res) => {
+  // Replace a collection's prompt list in a transaction when regenerating.
+  const { prompts } = req.body ?? {};
+  if (!Array.isArray(prompts) || prompts.some((p) => typeof p !== "string" || !p.trim())) {
+    return res.status(400).json({ error: "Prompts must be an array of non-empty strings" });
+  }
+  const cleanPrompts = prompts.map((p: string) => p.trim());
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const existing = await client.query("SELECT id FROM collections WHERE id = $1", [req.params.id]);
+    if (!existing.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Collection not found" });
+    }
+    await client.query("DELETE FROM collection_prompts WHERE collection_id = $1", [req.params.id]);
+    for (let i = 0; i < cleanPrompts.length; i += 1) {
+      await client.query(
+        "INSERT INTO collection_prompts (id, collection_id, body, position) VALUES ($1, $2, $3, $4)",
+        [crypto.randomUUID(), req.params.id, cleanPrompts[i], i]
+      );
+    }
+    await client.query("COMMIT");
+    res.json({ prompts: cleanPrompts });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not update prompts" });
+  } finally {
+    client.release();
+  }
+});
+
+app.post("/api/collections/images", async (req, res) => {
+  // Link selected gallery images to one or more collections idempotently.
+  const { collectionIds, imageIds } = req.body ?? {};
+  if (
+    !Array.isArray(collectionIds) ||
+    !Array.isArray(imageIds) ||
+    collectionIds.some((id) => typeof id !== "string") ||
+    imageIds.some((id) => typeof id !== "string")
+  ) {
+    return res.status(400).json({ error: "collectionIds and imageIds must be string arrays" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const collectionId of collectionIds) {
+      for (const imageId of imageIds) {
+        await client.query(
+          "INSERT INTO collection_images (collection_id, image_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+          [collectionId, imageId]
+        );
+      }
+    }
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not save collection images" });
+  } finally {
+    client.release();
   }
 });
 

@@ -39,5 +39,5 @@ export type ModelId = (typeof MODELS)[number]["id"];
 
 export const DEFAULT_MODEL_IDS: ModelId[] = [
   "gpt-image-2.6-flare",
-  "nano-banana-2.1",
+  "nano-banana-2-lite",
 ];

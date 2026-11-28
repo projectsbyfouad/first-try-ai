@@ -27,6 +27,14 @@ const TITLE_RESPONSE_SCHEMA = {
   required: ["title"],
 };
 
+const IDEAS_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    prompts: { type: "array", items: { type: "string" } },
+  },
+  required: ["prompts"],
+};
+
 // Provider error bodies have different shapes; normalize common fields so
 // route handlers can return useful messages without knowing provider details.
 function responseError(body: any, fallback: string) {
@@ -162,6 +170,40 @@ export async function summarizeChatTitle(idea: string) {
     throw new Error("The text model returned an invalid chat title");
   }
   return parsed.title.trim().replace(/\s+/g, " ").slice(0, 64);
+}
+
+/**
+ * Generate 20 distinct image-generation prompts for a collection topic.
+ * Passes any existing prompts in `avoid` so regeneration produces fresh ideas
+ * rather than repeating earlier suggestions.
+ */
+export async function generateIdeas(input: {
+  title: string;
+  description?: string;
+  avoid?: string[];
+}) {
+  const output = await generateText(
+    "You are an imaginative art director. Given a collection title and optional description, generate 20 distinct, concise, concrete image-generation prompts tailored strictly to that exact topic. Never substitute another subject or unrelated theme. If an avoid list is provided, do not repeat or closely paraphrase any prompt in it. Return only JSON with a single key named prompts containing an array of 20 strings.",
+    JSON.stringify({
+      title: input.title,
+      ...(input.description ? { description: input.description } : {}),
+      ...(input.avoid?.length ? { avoid: input.avoid } : {}),
+    }),
+    IDEAS_RESPONSE_SCHEMA
+  );
+  const parsed = JSON.parse(output);
+  if (!Array.isArray(parsed.prompts)) {
+    throw new Error("The text model returned an invalid ideas list");
+  }
+  const prompts = parsed.prompts
+    .filter((item: unknown): item is string => typeof item === "string")
+    .map((item: string) => item.trim())
+    .filter(Boolean)
+    .slice(0, 20);
+  if (prompts.length === 0) {
+    throw new Error("The text model returned an empty ideas list");
+  }
+  return prompts;
 }
 
 function imageSize(orientation: Orientation) {

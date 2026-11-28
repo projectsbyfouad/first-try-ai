@@ -51,6 +51,8 @@ function nowLabel() {
 export function ExpertPage() {
   const { models } = useConfig();
   const [prompt, setPrompt] = useState("");
+  // Maps the UI's aspect ratio selector (1:1, 2:3, 3:2) to the server's Orientation values.
+  const [orientation, setOrientation] = useState<"square" | "portrait" | "landscape">("square");
   const [selected, setSelected] = useState<string[]>([...DEFAULT_MODEL_IDS]);
   const [batches, setBatches] = useState<Batch[]>([]);
   const [optimizing, setOptimizing] = useState(false);
@@ -141,7 +143,7 @@ export function ExpertPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt: text,
-          orientation: "square",
+          orientation,
           modelIds: selected,
           source: "expert",
           sourceId: matchId,
@@ -225,9 +227,8 @@ export function ExpertPage() {
                 <button
                   disabled={blocked}
                   onClick={() => toggleModel(model.id)}
-                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${
-                    on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
-                  }`}
+                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
+                    }`}
                 >
                   {on ? (
                     <IconSquareCheckFilled size={18} stroke={1.75} className="shrink-0 text-indigo" />
@@ -238,7 +239,6 @@ export function ExpertPage() {
                     <span className="block truncate text-[13px] font-medium">{model.name}</span>
                     <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
                       {model.vendor}
-                      {model.quality ? ` · quality ${model.quality}` : ""}
                     </span>
                   </span>
                 </button>
@@ -286,6 +286,17 @@ export function ExpertPage() {
                 className="w-full resize-y rounded-2xl border border-line bg-paper/50 px-4 py-3 text-sm leading-relaxed outline-none focus:border-indigo disabled:opacity-70"
               />
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Aspect ratio"
+                  value={orientation}
+                  onChange={(e) => setOrientation(e.target.value as "square" | "portrait" | "landscape")}
+                  disabled={optimizing || optimizedPreview !== null}
+                  className="rounded-full border border-line bg-paper/50 px-3 py-2 text-sm outline-none focus:border-indigo disabled:opacity-40"
+                >
+                  <option value="square">1:1</option>
+                  <option value="portrait">2:3</option>
+                  <option value="landscape">3:2</option>
+                </select>
                 <button
                   onClick={optimizePrompt}
                   disabled={!prompt.trim() || optimizing || optimizedPreview !== null}
@@ -397,7 +408,7 @@ export function ExpertPage() {
                       <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
                         Submitted prompt for this batch
                       </p>
-                      <p className="mt-1 font-serif text-xl leading-snug">{batch.prompt}</p>
+                      <p className="mt-1 text-sm leading-relaxed">{batch.prompt}</p>
                     </div>
                     <button
                       onClick={() => generate(batch.prompt, batch.id)}
@@ -484,15 +495,13 @@ export function ExpertPage() {
                   <li key={model.id}>
                     <button
                       onClick={() => toggleModel(model.id)}
-                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${
-                        on ? "bg-ink text-paper" : "bg-raised"
-                      }`}
+                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${on ? "bg-ink text-paper" : "bg-raised"
+                        }`}
                     >
                       <span>
                         <span className="block text-sm font-medium">{model.name}</span>
                         <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
                           {model.vendor}
-                          {model.quality ? ` · quality ${model.quality}` : ""}
                         </span>
                       </span>
                       {on ? (
