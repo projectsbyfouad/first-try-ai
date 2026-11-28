@@ -1,4 +1,6 @@
 import {
+  IconCheck,
+  IconCopy,
   IconFolderPlus,
   IconList,
   IconPhoto,
@@ -37,6 +39,8 @@ export function IdeasPage() {
   const [alsoTo, setAlsoTo] = useState<Set<string>>(new Set());
   const [detailId, setDetailId] = useState<string | null>(null);
   const [allImages, setAllImages] = useState<GalleryImage[]>([]);
+  // Track which prompt row just succeeded so the copy button can show brief feedback.
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   useEffect(() => {
     // Load persisted collections on mount so navigating away and returning
@@ -98,6 +102,20 @@ export function IdeasPage() {
     setPicked(new Set(active?.imageIds ?? []));
     setAlsoTo(new Set());
     setPickerOpen(true);
+  }
+
+  async function copyPrompt(prompt: string, index: number) {
+    // Copy the prompt text to the clipboard and briefly swap the icon to a check.
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedIndex(index);
+      window.setTimeout(() => {
+        setCopiedIndex((prev) => (prev === index ? null : prev));
+      }, 1500);
+    } catch {
+      // Ignore clipboard permission errors when the browser blocks programmatic copy.
+    }
   }
 
   async function fetchPrompts(title: string, description: string, avoid: string[]) {
@@ -319,10 +337,23 @@ export function IdeasPage() {
                 {active.prompts.map((p, i) => (
                   <li
                     key={`${p}-${i}`}
-                    className="flex gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
+                    className="flex items-start gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
                   >
-                    <span className="w-6 shrink-0 text-[11px] text-ink-muted">{i + 1}</span>
-                    <span className="text-sm">{p}</span>
+                    <span className="w-6 shrink-0 pt-0.5 text-[11px] text-ink-muted">{i + 1}</span>
+                    <span className="min-w-0 flex-1 text-sm">{p}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyPrompt(p, i)}
+                      aria-label={copiedIndex === i ? "Copied prompt" : "Copy prompt"}
+                      title={copiedIndex === i ? "Copied" : "Copy prompt"}
+                      className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-paper hover:text-ink"
+                    >
+                      {copiedIndex === i ? (
+                        <IconCheck size={16} stroke={1.75} />
+                      ) : (
+                        <IconCopy size={16} stroke={1.75} />
+                      )}
+                    </button>
                   </li>
                 ))}
               </ol>

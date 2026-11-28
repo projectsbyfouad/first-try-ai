@@ -4,10 +4,10 @@ import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
 
-const PAGE_SIZE = 4;
+const PAGE_SIZE = 50;
 
-// Load a small first page to make the pagination control visible even for a
-// short gallery; subsequent pages append so every generated image is reachable.
+// Load the most recent 50 images by default; subsequent pages append 50 more
+// so every generated image is reachable.
 export function GalleryPage() {
   const [images, setImages] = useState<GalleryImage[]>([]);
   const [total, setTotal] = useState(0);

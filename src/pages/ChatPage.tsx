@@ -1323,10 +1323,18 @@ function MessageBubble({
             </button>
             <span className="self-center text-xs text-paper/50">Or ask for changes below</span>
           </div>
+        ) : generating ? (
+          // Show a visible spinner badge on the approved prompt card while images are generating.
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo/20 px-3.5 py-1.5 text-xs font-medium text-paper"
+          >
+            <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
+            <span>Generating images…</span>
+          </div>
         ) : (
-          <p className="mt-3 text-xs text-paper/60">
-            {generating ? "Generating…" : "Approved"}
-          </p>
+          <p className="mt-3 text-xs text-paper/60">Approved</p>
         )}
       </div>
     );

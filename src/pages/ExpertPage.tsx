@@ -1,5 +1,6 @@
 import {
   IconCpu,
+  IconLoader2,
   IconPlayerPlay,
   IconRefresh,
   IconSquare,
@@ -361,10 +362,18 @@ export function ExpertPage() {
                 <button
                   onClick={() => generate()}
                   disabled={!prompt.trim() || selected.length === 0 || busyId !== null || optimizing || optimizedPreview !== null}
+                  aria-busy={busyId !== null}
                   className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
                 >
-                  <IconPlayerPlay size={16} stroke={1.75} />
-                  Generate with {selected.length || 0} model{selected.length === 1 ? "" : "s"}
+                  {/* Swap the play icon for a spinner while any generation request is in flight. */}
+                  {busyId !== null ? (
+                    <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+                  ) : (
+                    <IconPlayerPlay size={16} stroke={1.75} />
+                  )}
+                  {busyId !== null
+                    ? "Generating…"
+                    : `Generate with ${selected.length || 0} model${selected.length === 1 ? "" : "s"}`}
                 </button>
                 <span className="text-[11px] text-ink-muted">
                   Same prompt text joins the existing batch.
@@ -454,6 +463,19 @@ export function ExpertPage() {
             </div>
 
             <div className="mt-8 space-y-8">
+              {/* Show an in-progress status card while waiting for image generation to return. */}
+              {busyId !== null && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-3 rounded-3xl border border-indigo/30 bg-indigo/5 px-5 py-4 text-sm text-ink"
+                >
+                  <IconLoader2 size={18} stroke={1.75} className="shrink-0 animate-spin text-indigo" />
+                  <span>
+                    Generating {selected.length} image{selected.length === 1 ? "" : "s"}…
+                  </span>
+                </div>
+              )}
               {sorted.map((batch) => (
                 <article key={batch.id} className="rounded-3xl border border-line bg-raised p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -468,7 +490,11 @@ export function ExpertPage() {
                       disabled={busyId !== null || selected.length === 0 || optimizing}
                       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-3 py-1.5 text-xs hover:bg-paper-2 disabled:opacity-40"
                     >
-                      <IconRefresh size={14} stroke={1.75} />
+                      <IconRefresh
+                        size={14}
+                        stroke={1.75}
+                        className={busyId === batch.id ? "animate-spin" : undefined}
+                      />
                       {busyId === batch.id ? "Generating…" : "Generate again"}
                     </button>
                   </div>
