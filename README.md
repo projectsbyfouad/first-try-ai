@@ -44,3 +44,27 @@ Schema is applied on boot from `server/schema.sql`. Health check: `GET /health` 
 The app also sends `noindex` directives and serves a `robots.txt` that disallows crawling.
 
 Outbound provider calls must use `throttledFetch()` in `server/providers.ts` so Redis can pace them.
+
+## Publishing to GitHub (for Railway)
+
+Day-to-day development lives on **GitLab** (`fouad-abou-rizk/first-try-ai`). **Railway templates and PR environments** expect a public **GitHub** repository—the deploy source template users fork and the service builds from.
+
+When a release is ready for Railway:
+
+1. Create (or open) the public GitHub repo—e.g. `projectsbyfouad/first-try-ai`—with no secrets or `.env` committed.
+2. From your GitLab clone, add GitHub as a second remote if needed:
+
+   ```bash
+   git remote add github git@github.com:projectsbyfouad/first-try-ai.git
+   ```
+
+3. Push the branch Railway should build (usually `main`):
+
+   ```bash
+   git push github main
+   ```
+
+4. In Railway, connect the **GitHub** repo (not GitLab) to the web service, or publish a **template** whose source points at that GitHub repository and branch.
+5. Update public links: the Railway template URL in this README, [docs.firsttry.ai](https://docs.firsttry.ai) getting started, and the template overview on Railway.
+
+Keep GitHub `main` in sync with GitLab when you cut template releases. Feature branches can stay on GitLab until you merge and mirror to GitHub.
