@@ -7,6 +7,7 @@ import {
   IconList,
   IconPencil,
   IconPlus,
+  IconRefresh,
   IconRectangle,
   IconRectangleVertical,
   IconSend,
@@ -637,24 +638,28 @@ export function ChatPage() {
     await prepareOptimizedPrompt({ idea, orientation, answers, revision });
   }
 
-  async function approvePrompt(id: string) {
-    // Generation is only started after explicit in-app approval; mark the
-    // prompt first so the UI can show progress and prevent duplicate requests.
-    // A failed or partially failed call keeps only its failed model IDs for retry.
+  async function generateImagesForPrompt(
+    id: string,
+    modelIds: string[],
+    mode: "approve" | "retry" | "regenerate"
+  ) {
+    // Shared path for first approval, failed-model retry, and same-prompt
+    // regeneration so chat mode can append new image groups without rewriting
+    // the approved prompt text.
     const prompt = messages.find((m) => m.id === id && m.role === "prompt");
-    const retry = generationRetry?.promptId === id ? generationRetry : null;
-    const retryingFromResults = stage === "results" && Boolean(retry);
-    if (
-      !prompt ||
-      prompt.role !== "prompt" ||
-      (prompt.approved && !retry) ||
-      (stage !== "prompt" && !retryingFromResults)
-    ) return;
-    const modelIds = retry?.modelIds ?? selectedModels.slice(0, 4);
+    if (!prompt || prompt.role !== "prompt") return;
+    if (modelIds.length < 1) {
+      setComposerError("Select at least one image model in Models before generating.");
+      setShowModels(true);
+      return;
+    }
+    setComposerError("");
     const previousStage = stage;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: true } : m))
-    );
+    if (mode === "approve") {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: true } : m))
+      );
+    }
     setStage("generating");
     try {
       const response = await fetch("/api/images/generate", {
@@ -671,16 +676,21 @@ export function ChatPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Image generation failed.");
       const failedModelIds = (data.errors ?? []).map((item: { modelId: string }) => item.modelId);
+      const keepApproved = mode === "regenerate" || failedModelIds.length === 0;
       setMessages((prev) => [
         ...prev.map((m) =>
-          m.id === id && m.role === "prompt" ? { ...m, approved: failedModelIds.length === 0 } : m
+          m.id === id && m.role === "prompt" ? { ...m, approved: keepApproved } : m
         ),
-        {
-          id: uid(),
-          role: "images",
-          models: data.images.map((image: { modelId: string }) => image.modelId),
-          urls: data.images.map((image: { url: string }) => image.url),
-        },
+        ...(data.images?.length
+          ? [
+              {
+                id: uid(),
+                role: "images" as const,
+                models: data.images.map((image: { modelId: string }) => image.modelId),
+                urls: data.images.map((image: { url: string }) => image.url),
+              },
+            ]
+          : []),
         ...(data.errors?.length
           ? [{ id: uid(), role: "assistant" as const, alert: true, text: `Some models failed: ${data.errors.map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`).join("; ")}` }]
           : []),
@@ -688,8 +698,10 @@ export function ChatPage() {
           id: uid(),
           role: "assistant",
           text: failedModelIds.length
-            ? "Some models could not generate an image. Retry the failed models above, or continue with a revision."
-            : "Want a revision? Tell me what to change — I may ask one or two more survey questions, then I’ll write a new prompt for you to approve.",
+            ? "Some models could not generate an image. Retry the failed models above, change Models and generate again, or ask for a revision."
+            : mode === "regenerate"
+              ? "New images are above. Change Models and use Generate again for more, or describe a revision below."
+              : "Want a revision? Tell me what to change — I may ask one or two more survey questions, then I’ll write a new prompt for you to approve. You can also change Models and use Generate again on the prompt for more images with the same text.",
         },
       ]);
       setGenerationRetry(
@@ -697,16 +709,45 @@ export function ChatPage() {
       );
       setStage("results");
     } catch (error) {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: false } : m))
-      );
+      if (mode === "approve") {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: false } : m))
+        );
+      }
       setMessages((prev) => [
         ...prev,
         { id: uid(), role: "assistant", alert: true, text: `Image generation failed: ${errorMessage(error)}` },
       ]);
       setGenerationRetry({ promptId: id, modelIds });
-      setStage(previousStage === "results" ? "results" : "prompt");
+      setStage(previousStage === "results" || mode === "regenerate" ? "results" : "prompt");
     }
+  }
+
+  async function approvePrompt(id: string) {
+    // Generation is only started after explicit in-app approval; mark the
+    // prompt first so the UI can show progress and prevent duplicate requests.
+    // A failed or partially failed call keeps only its failed model IDs for retry.
+    const prompt = messages.find((m) => m.id === id && m.role === "prompt");
+    const retry = generationRetry?.promptId === id ? generationRetry : null;
+    const retryingFromResults = stage === "results" && Boolean(retry);
+    if (
+      !prompt ||
+      prompt.role !== "prompt" ||
+      (prompt.approved && !retry) ||
+      (stage !== "prompt" && !retryingFromResults)
+    ) return;
+    const modelIds = retry?.modelIds ?? selectedModels.slice(0, 4);
+    await generateImagesForPrompt(id, modelIds, retry ? "retry" : "approve");
+  }
+
+  async function regeneratePrompt(id: string) {
+    // Let users run more images from an already approved prompt using the
+    // current Models selection, similar to Expert mode's "Generate again".
+    if (stage === "generating" || stage === "thinking") return;
+    const prompt = messages.find((m) => m.id === id && m.role === "prompt");
+    if (!prompt || prompt.role !== "prompt" || !prompt.approved) return;
+    if (stage !== "results") return;
+    await generateImagesForPrompt(id, selectedModels.slice(0, 4), "regenerate");
   }
 
   return (
@@ -841,9 +882,11 @@ export function ChatPage() {
                 setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
                 onApprove={approvePrompt}
+                onRegenerate={regeneratePrompt}
                 onSelectImage={setLightboxUrl}
                 answering={stage !== "survey"}
                 generating={stage === "generating"}
+                canRegenerate={stage === "results"}
                 generationFailed={
                   m.role === "prompt" && generationRetry?.promptId === m.id
                 }
@@ -854,7 +897,11 @@ export function ChatPage() {
           {showModels && (
             <div className="absolute right-4 top-4 w-72 rounded-2xl border border-line bg-raised p-3 shadow-lg">
               <div className="mb-2 flex items-center justify-between text-xs text-ink-muted">
-                <span>Generate with up to 4 models</span>
+                <span>
+                  {stage === "results"
+                    ? "Change selection, then Generate again on the prompt"
+                    : "Generate with up to 4 models"}
+                </span>
                 <button onClick={() => setShowModels(false)} aria-label="Close">
                   <IconX size={16} stroke={1.75} />
                 </button>
@@ -1234,9 +1281,11 @@ function MessageBubble({
   setCustomAnswer,
   onAnswer,
   onApprove,
+  onRegenerate,
   onSelectImage,
   answering,
   generating,
+  canRegenerate,
   generationFailed,
 }: {
   message: Message;
@@ -1245,9 +1294,11 @@ function MessageBubble({
   setCustomAnswer: (s: string) => void;
   onAnswer: (id: string, answer: string) => void;
   onApprove: (id: string) => void;
+  onRegenerate: (id: string) => void;
   onSelectImage: (url: string) => void;
   answering: boolean;
   generating: boolean;
+  canRegenerate: boolean;
   generationFailed: boolean;
 }) {
   if (message.role === "user") {
@@ -1334,7 +1385,20 @@ function MessageBubble({
             <span>Generating images…</span>
           </div>
         ) : (
-          <p className="mt-3 text-xs text-paper/60">Approved</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <p className="text-xs text-paper/60">Approved</p>
+            {canRegenerate && (
+              <button
+                type="button"
+                onClick={() => onRegenerate(message.id)}
+                disabled={generating}
+                className="inline-flex items-center gap-1.5 rounded-full border border-paper/25 px-3 py-1.5 text-xs text-paper hover:bg-paper/10 disabled:opacity-40"
+              >
+                <IconRefresh size={14} stroke={1.75} />
+                Generate again
+              </button>
+            )}
+          </div>
         )}
       </div>
     );

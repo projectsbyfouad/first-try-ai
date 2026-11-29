@@ -82,6 +82,86 @@ describe("core page flows", () => {
     });
   });
 
+  it("regenerates chat images from an approved prompt with updated model selection", async () => {
+    const generateBodies: { modelIds: string[]; prompt: string }[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/chats") {
+        return response({
+          threads: [
+            {
+              id: "chat-1",
+              title: "Fox portrait",
+              archived: false,
+              updated: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url === "/api/chats/chat-1") {
+        if (init?.method === "PUT") return response({ updated: "2026-01-01T00:00:00.000Z" });
+        return response({
+          id: "chat-1",
+          title: "Fox portrait",
+          archived: false,
+          orientation: "square",
+          surveyLength: 3,
+          idea: "A fox",
+          revision: "",
+          messages: [
+            { id: "p1", role: "prompt", text: "A red fox in snow", approved: true },
+            {
+              id: "i1",
+              role: "images",
+              models: [MODELS[0].id],
+              urls: ["/files/fox-a.png"],
+            },
+            {
+              id: "a1",
+              role: "assistant",
+              text: "Want a revision?",
+            },
+          ],
+          updated: "2026-01-01T00:00:00.000Z",
+        });
+      }
+      if (url === "/api/images/generate") {
+        const body = JSON.parse(String(init?.body));
+        generateBodies.push({ modelIds: body.modelIds, prompt: body.prompt });
+        return response({
+          images: body.modelIds.map((modelId: string, index: number) => ({
+            id: `fox-${index + 1}`,
+            modelId,
+            url: `/files/fox-regen-${index + 1}.png`,
+          })),
+          errors: [],
+        });
+      }
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/chat?thread=chat-1"]}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    await screen.findByText("A red fox in snow");
+    fireEvent.click(screen.getByRole("button", { name: "Models · 2/4" }));
+    fireEvent.click(screen.getByRole("button", { name: /Nano Banana 2\.1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate again" }));
+
+    await waitFor(() => expect(generateBodies).toHaveLength(1));
+    expect(generateBodies[0].prompt).toBe("A red fox in snow");
+    expect(generateBodies[0].modelIds).toEqual(
+      expect.arrayContaining(["gpt-image-2.6-flare", "nano-banana-2-lite", "nano-banana-2.1"])
+    );
+    expect(generateBodies[0].modelIds).toHaveLength(3);
+    expect(await screen.findByText(/New images are above/)).toBeInTheDocument();
+  });
+
   it("creates an expert batch from the submitted prompt and retains the textbox value", async () => {
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
