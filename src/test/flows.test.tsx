@@ -57,8 +57,8 @@ describe("core page flows", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "3" }));
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     fireEvent.click(await screen.findByRole("button", { name: "Square" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start chatting" }));
     fireEvent.change(screen.getByPlaceholderText("What do you want an image of?"), {
       target: { value: "A fox in fresh snow" },
     });

@@ -206,6 +206,26 @@ export function ChatPage() {
   const visibleThreads = threads.filter((t) =>
     listTab === "archived" ? t.archived : !t.archived
   );
+  // Survey length and orientation belong on one setup step so choosing one option
+  // never advances past the other or leaves the workflow without a valid orientation.
+  const needsSetup =
+  (stage === "idle" && !activeId) || stage === "orientation";
+
+  function completeSetup() {
+    if (!isOrientation(orientation)) return;
+    setComposerError("");
+    setSurveyError("");
+    setStage("chatting");
+    if (messages.length === 0) {
+      setMessages([
+        {
+          id: uid(),
+          role: "assistant",
+          text: `Orientation set to ${orientation}. Tell me what you want an image of — then I’ll survey you (${surveyLength} questions).`,
+        },
+      ]);
+    }
+  }
 
   useEffect(() => {
     if (!activeId || loadedThreadId !== activeId || !activeThread) return;
@@ -430,7 +450,7 @@ export function ChatPage() {
     // or becomes a revision, while survey answers and prompt approval use their
     // dedicated controls below.
     const text = composer.trim();
-    if (stage === "orientation" || stage === "thinking" || stage === "generating") return;
+    if (needsSetup || stage === "thinking" || stage === "generating") return;
     if (!text) {
       setComposerError("Enter an idea or revision before sending.");
       return;
@@ -848,28 +868,13 @@ export function ChatPage() {
                 {threadError}
               </p>
             )}
-            {stage === "idle" && !activeId && (
-              <EmptyState
+            {needsSetup && (
+              <ChatSetupPanel
                 surveyLength={surveyLength}
                 setSurveyLength={setSurveyLength}
-                onStart={startNewChat}
-              />
-            )}
-
-            {stage === "orientation" && (
-              <OrientationPicker
-                value={orientation}
-                onPick={(o) => {
-                  setOrientation(o);
-                  setStage("chatting");
-                  setMessages([
-                    {
-                      id: uid(),
-                      role: "assistant",
-                      text: `Orientation set to ${o}. Tell me what you want an image of — then I’ll survey you (${surveyLength} questions).`,
-                    },
-                  ]);
-                }}
+                orientation={orientation}
+                setOrientation={setOrientation}
+                onContinue={completeSetup}
               />
             )}
 
@@ -951,12 +956,12 @@ export function ChatPage() {
                   sendIdea();
                 }
               }}
-              disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
+              disabled={needsSetup || stage === "thinking" || stage === "generating"}
               aria-invalid={Boolean(composerError)}
               aria-describedby={composerError ? "composer-error" : undefined}
               placeholder={
-                stage === "orientation"
-                  ? "Choose an orientation first"
+                needsSetup
+                  ? "Choose survey length and orientation first"
                   : stage === "results"
                     ? "Describe a revision…"
                     : "What do you want an image of?"
@@ -969,7 +974,7 @@ export function ChatPage() {
             <button
               onClick={sendIdea}
               className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
-              disabled={stage === "orientation" || stage === "thinking" || stage === "generating"}
+              disabled={needsSetup || stage === "thinking" || stage === "generating"}
             >
               {stage === "thinking" ? (
                 <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
@@ -1195,30 +1200,39 @@ export function ChatPage() {
   );
 }
 
-function EmptyState({
+function ChatSetupPanel({
   surveyLength,
   setSurveyLength,
-  onStart,
+  orientation,
+  setOrientation,
+  onContinue,
 }: {
   surveyLength: number;
   setSurveyLength: (n: number) => void;
-  onStart: () => void;
+  orientation: Orientation | null;
+  setOrientation: (o: Orientation) => void;
+  onContinue: () => void;
 }) {
+  const options: { id: Orientation; label: string; Icon: typeof IconSquare }[] = [
+    { id: "square", label: "Square", Icon: IconSquare },
+    { id: "landscape", label: "Landscape", Icon: IconRectangle },
+    { id: "portrait", label: "Portrait", Icon: IconRectangleVertical },
+  ];
+  const canContinue = isOrientation(orientation);
   return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
+    <div className="flex min-h-[60vh] flex-col items-center justify-center px-2 text-center">
       <p className="font-serif text-4xl">Start with a feeling, not a prompt</p>
       <p className="mt-3 max-w-md text-sm text-ink-muted">
-        Describe what you want. I’ll ask a short survey, write the final prompt, and generate once you
-        approve it.
+        Pick how many survey questions you want and the image orientation, then describe what you want.
+        I’ll write the final prompt and generate once you approve it.
       </p>
-      <div className="mt-8 rounded-2xl border border-line bg-raised px-5 py-4">
-        <div className="text-[11px] uppercase tracking-[0.16em] text-ink-muted">
-          Survey length
-        </div>
-        <div className="mt-3 flex gap-1.5">
+      <div className="mt-8 w-full max-w-lg rounded-3xl border border-line bg-raised p-6 text-left">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-ink-muted">Survey length</p>
+        <div className="mt-3 flex flex-wrap gap-1.5">
           {Array.from({ length: 6 }, (_, i) => i + 3).map((n) => (
             <button
               key={n}
+              type="button"
               onClick={() => setSurveyLength(n)}
               className={`h-9 w-9 rounded-full text-sm ${
                 surveyLength === n ? "bg-indigo text-white" : "bg-paper-2 text-ink"
@@ -1228,47 +1242,36 @@ function EmptyState({
             </button>
           ))}
         </div>
-      </div>
-      <button
-        onClick={onStart}
-        className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-ink px-6 py-2.5 text-sm text-paper"
-      >
-        <IconPlus size={16} stroke={1.75} />
-        New chat
-      </button>
-    </div>
-  );
-}
-
-function OrientationPicker({
-  value,
-  onPick,
-}: {
-  value: Orientation | null;
-  onPick: (o: Orientation) => void;
-}) {
-  const options: { id: Orientation; label: string; Icon: typeof IconSquare }[] = [
-    { id: "square", label: "Square", Icon: IconSquare },
-    { id: "landscape", label: "Landscape", Icon: IconRectangle },
-    { id: "portrait", label: "Portrait", Icon: IconRectangleVertical },
-  ];
-  return (
-    <div className="rounded-3xl border border-line bg-raised p-6">
-      <p className="font-serif text-2xl">Choose image orientation</p>
-      <p className="mt-1 text-sm text-ink-muted">This isn’t part of the survey. It goes to the image API with the final prompt.</p>
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
-        {options.map((o) => (
-          <button
-            key={o.id}
-            onClick={() => onPick(o.id)}
-            className={`flex flex-col items-center gap-3 rounded-2xl border px-4 py-6 ${
-              value === o.id ? "border-indigo bg-paper" : "border-line hover:border-ink/30"
-            }`}
-          >
-            <o.Icon size={36} stroke={1.5} />
-            <span className="text-sm font-medium">{o.label}</span>
-          </button>
-        ))}
+        <p className="mt-8 text-[11px] uppercase tracking-[0.16em] text-ink-muted">
+          Image orientation
+        </p>
+        <p className="mt-1 text-sm text-ink-muted">
+          Not part of the survey — sent to the image API with the final prompt.
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {options.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => setOrientation(o.id)}
+              className={`flex flex-col items-center gap-3 rounded-2xl border px-4 py-5 ${
+                orientation === o.id ? "border-indigo bg-paper" : "border-line hover:border-ink/30"
+              }`}
+            >
+              <o.Icon size={32} stroke={1.5} />
+              <span className="text-sm font-medium">{o.label}</span>
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={onContinue}
+          disabled={!canContinue}
+          className="mt-8 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl bg-ink px-6 py-3 text-sm text-paper disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <IconPlus size={16} stroke={1.75} />
+          Start chatting
+        </button>
       </div>
     </div>
   );
