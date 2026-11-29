@@ -214,7 +214,8 @@ export function ExpertPage() {
       );
 
       if (generated.length > 0) {
-        if (matchId && batchId) {
+        // Bump server-side recency whenever images land so reload order matches the feed.
+        if (batchId) {
           fetch(`/api/expert/batches/${batchId}`, { method: "PUT" }).catch(() => {});
         }
         setBatches((prev) => {

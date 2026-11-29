@@ -465,8 +465,8 @@ app.get("/api/expert/batches", async (_req, res) => {
                 json_agg(
                   json_build_object(
                     'id', i.id,
-                    'modelId', i.model_id,
-                    'url', '/api/images/file/' || i.relative_path,
+                    'modelId', i.model,
+                    'url', '/files/' || i.relative_path,
                     'generatedAt', i.created_at
                   )
                   ORDER BY i.created_at ASC
