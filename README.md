@@ -1,6 +1,8 @@
-# First Try AI
+# First Try AI™
 
 Open source AI image generator for personal use. The goal is getting AI images right the first try: in-app prompt optimization turns an idea into a refined prompt instead of retrying blindly.
+
+**How to use the app:** the product guide is at [ftai-documentation-production.up.railway.app](https://ftai-documentation-production.up.railway.app/). It will move to [docs.firsttry.ai](https://docs.firsttry.ai) once that domain is attached.
 
 API keys and the text-generation vendor are set as Railway (or `.env`) variables. Image generation can use Google and OpenAI together when both keys are present.
 
@@ -65,6 +67,6 @@ When a release is ready for Railway:
    ```
 
 4. In Railway, connect the **GitHub** repo (not GitLab) to the web service, or publish a **template** whose source points at that GitHub repository and branch.
-5. Update public links: the Railway template URL in this README, [docs.firsttry.ai](https://docs.firsttry.ai) getting started, and the template overview on Railway.
+5. Update public links: the Railway template URL in this README, the How to use docs URL (Railway host until [docs.firsttry.ai](https://docs.firsttry.ai) is attached), and the template overview on Railway.
 
 Keep GitHub `main` in sync with GitLab when you cut template releases. Feature branches can stay on GitLab until you merge and mirror to GitHub.

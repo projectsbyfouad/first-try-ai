@@ -7,6 +7,8 @@ The app has the following pages, which are linked to each other via a sidebar me
 3. Gallery
 4. Ideas
 
+The sidebar (and compact mobile header) also include a **How to use** link to the hosted guide. That site currently lives at [ftai-documentation-production.up.railway.app](https://ftai-documentation-production.up.railway.app/) and will move to [docs.firsttry.ai](https://docs.firsttry.ai) once the custom domain is attached. The in-app chrome should link out to it rather than duplicating the guide.
+
 ## 1. Chat Mode
 
 Chat mode is a ChatGPT/Gemini/Claude-style chat interface where a user can explain what they want to make an image of and the AI helps them refine their prompt. 

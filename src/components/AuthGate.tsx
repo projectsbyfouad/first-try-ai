@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { BrandName } from "./BrandName";
 
 type AuthStatus = { protected: boolean; authenticated: boolean };
 
@@ -49,7 +50,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <main className="flex min-h-full items-center justify-center bg-paper px-4 py-10">
         <section className="w-full max-w-sm rounded-3xl border border-line bg-raised p-7 shadow-sm">
-          <p className="font-serif text-3xl">First Try AI</p>
+          <p className="font-serif text-3xl">
+            <BrandName />
+          </p>
           {status ? (
             <>
               <p className="mt-2 text-sm text-ink-muted">Enter the app password to continue.</p>

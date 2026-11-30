@@ -12,6 +12,8 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useState } from "react";
 import { useConfig } from "../config";
 import { useTheme } from "../theme";
+import { BrandName } from "./BrandName";
+import { DocsLink } from "./DocsLink";
 
 // Keep the same destinations for desktop and compact mobile navigation so
 // route changes do not create divergent page menus.
@@ -57,11 +59,10 @@ export function AppShell() {
   return (
     <div className="flex h-full min-h-0 bg-paper text-ink">
       <aside className="hidden w-[250px] shrink-0 flex-col border-r border-line bg-paper-2/80 md:flex">
+        {/* BrandName owns the trademark so the sidebar and compact header stay in sync. */}
         <div className="flex items-center gap-2.5 px-5 py-5">
           <img src="/icon.png" alt="" className="h-8 w-8 rounded-lg" />
-          <span className="text-lg font-semibold tracking-tight text-ink">
-            First Try AI
-          </span>
+          <BrandName className="text-lg font-semibold tracking-tight text-ink" />
         </div>
         {/* A unique query value lets ChatPage distinguish each New Chat action
             even when the user is already on the chat route. */}
@@ -125,6 +126,8 @@ export function AppShell() {
           ))}
         </nav>
         <div className="border-t border-line px-3 py-3">
+          {/* Docs stay outside the route nav because they open the hosted guide, not an in-app page. */}
+          <DocsLink />
           <button
             type="button"
             onClick={toggle}
@@ -155,7 +158,7 @@ export function AppShell() {
         <header className="flex items-center justify-between border-b border-line px-4 py-3 md:hidden">
           <div className="flex items-center gap-2">
             <img src="/icon.png" alt="" className="h-7 w-7 rounded-md" />
-            <span className="font-serif text-lg">First Try</span>
+            <BrandName className="font-serif text-lg" />
           </div>
           <div className="flex items-center gap-1">
             {nav.map((item) => (
@@ -170,6 +173,7 @@ export function AppShell() {
                 <item.icon size={18} stroke={1.75} />
               </NavLink>
             ))}
+            <DocsLink compact />
             <button
               type="button"
               onClick={toggle}

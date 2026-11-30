@@ -788,7 +788,7 @@ async function start() {
   await migrate();
 
   app.listen(config.port, "0.0.0.0", () => {
-    console.log(`First Try AI listening on ${config.port}`);
+    console.log(`First Try AI™ listening on ${config.port}`);
     console.log(`Volume: ${filesRoot()}`);
     console.log(`Text: ${config.textProvider}`);
     console.log(`Image vendors: OpenAI=${hasOpenai} Google=${hasGemini}`);
