@@ -98,30 +98,23 @@ export function AppShell() {
             <p className="px-3 py-2 text-xs text-ink-muted">No recent chats yet</p>
           )}
         </div>
-        <nav className="flex flex-col gap-0.5 border-t border-line px-3 py-3">
+        {/* Page routes use a single-line row so mode switching stays visible above the footer on short viewports. */}
+        <nav className="flex shrink-0 flex-col gap-px border-t border-line px-2 py-2">
           {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
+              title={item.hint}
               className={({ isActive }) =>
-                `flex items-start gap-2.5 rounded-xl px-3 py-2.5 transition ${
+                `flex items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
                   isActive
                     ? "bg-indigo text-white"
                     : "text-ink-muted hover:bg-raised hover:text-ink"
                 }`
               }
             >
-              <item.icon size={18} stroke={1.75} className="mt-0.5 shrink-0" />
-              <span>
-                <span className="block text-[13px] font-medium tracking-wide">{item.label}</span>
-                <span
-                  className={`text-[11px] ${
-                    pathname === item.to ? "text-white/70" : "opacity-70"
-                  }`}
-                >
-                  {item.hint}
-                </span>
-              </span>
+              <item.icon size={16} stroke={1.75} className="shrink-0" aria-hidden />
+              <span className="truncate text-[12px] font-medium leading-tight">{item.label}</span>
             </NavLink>
           ))}
         </nav>
