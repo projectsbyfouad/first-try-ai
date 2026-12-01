@@ -1,13 +1,17 @@
-import { IconX } from "@tabler/icons-react";
+import { IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect } from "react";
 import { formatWhen, modelMeta, type GalleryImage } from "../catalog/gallery";
 
 export function ImageDetailModal({
   image,
   onClose,
+  onDelete,
+  deleting,
 }: {
   image: GalleryImage;
   onClose: () => void;
+  onDelete?: () => void;
+  deleting?: boolean;
 }) {
   useEffect(() => {
     // Support keyboard dismissal in addition to backdrop and close-button
@@ -57,6 +61,22 @@ export function ImageDetailModal({
             <Field label="Prompt" value={image.prompt} />
             <Field label="Date and time generated" value={formatWhen(image.generatedAt)} />
           </dl>
+          {onDelete && (
+            <div className="border-t border-line px-5 py-4">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={onDelete}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <IconTrash size={16} stroke={1.75} />
+                {deleting ? "Deleting…" : "Delete image"}
+              </button>
+              <p className="mt-2 text-center text-[11px] text-ink-muted">
+                Permanently removes this image from your gallery.
+              </p>
+            </div>
+          )}
         </aside>
       </div>
     </div>

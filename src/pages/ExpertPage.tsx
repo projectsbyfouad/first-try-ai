@@ -5,10 +5,12 @@ import {
   IconRefresh,
   IconSquare,
   IconSquareCheckFilled,
+  IconTrash,
   IconWand,
   IconX,
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
+import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 
@@ -64,6 +66,8 @@ export function ExpertPage() {
   const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
+  const [imageDeleteError, setImageDeleteError] = useState("");
 
   useEffect(() => {
     if (!lightboxUrl) return;
@@ -255,6 +259,25 @@ export function ExpertPage() {
     }
   }
 
+  async function deleteExpertImage(imageId: string) {
+    setDeletingImageId(imageId);
+    setImageDeleteError("");
+    try {
+      await deleteGalleryImages([imageId]);
+      setBatches((prev) =>
+        prev.map((batch) => ({
+          ...batch,
+          images: batch.images.filter((img) => img.id !== imageId),
+        }))
+      );
+      if (lightboxUrl && imageIdFromUrl(lightboxUrl) === imageId) setLightboxUrl(null);
+    } catch (error) {
+      setImageDeleteError(error instanceof Error ? error.message : "Could not delete this image.");
+    } finally {
+      setDeletingImageId(null);
+    }
+  }
+
   function retryOperation() {
     if (!retryRequest || busyId !== null || optimizing) return;
     if (retryRequest.kind === "optimize") runOptimization(retryRequest.prompt);
@@ -380,6 +403,11 @@ export function ExpertPage() {
                   Same prompt text joins the existing batch.
                 </span>
               </div>
+              {imageDeleteError && (
+                <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {imageDeleteError}
+                </p>
+              )}
               {operationError && (
                 <div
                   role="alert"
@@ -515,11 +543,22 @@ export function ExpertPage() {
                           aria-label="View full size image"
                           className="block w-full cursor-zoom-in"
                         >
-                          <img src={img.url} alt="" className="aspect-square w-full object-cover" />
+                          {/* Keep intrinsic aspect from generation (square, portrait, landscape)
+                              instead of cropping every thumbnail to 1:1. */}
+                          <img src={img.url} alt="" className="block h-auto w-full" />
                         </button>
-                        <figcaption className="px-3 py-2">
-                          <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
-                          <div className="text-[11px] text-ink-muted">{img.generatedAt}</div>
+                        <figcaption className="flex items-center justify-between gap-2 px-3 py-2">
+                            <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
+                            <button
+                              type="button"
+                              disabled={deletingImageId === img.id}
+                              onClick={() => void deleteExpertImage(img.id)}
+                              aria-label="Delete generated image"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              <IconTrash size={13} stroke={1.75} />
+                              {deletingImageId === img.id ? "Deleting…" : "Delete"}
+                            </button>
                         </figcaption>
                       </figure>
                     ))}
@@ -547,6 +586,27 @@ export function ExpertPage() {
           >
             <IconX size={20} stroke={1.75} />
           </button>
+          {(() => {
+            const fromUrl = imageIdFromUrl(lightboxUrl);
+            const fromBatch = batches
+              .flatMap((batch) => batch.images)
+              .find((img) => img.url === lightboxUrl)?.id;
+            const imageId = fromBatch ?? fromUrl;
+            return imageId ? (
+              <button
+                type="button"
+                disabled={deletingImageId === imageId}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void deleteExpertImage(imageId);
+                }}
+                className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+              >
+                <IconTrash size={16} stroke={1.75} />
+                {deletingImageId === imageId ? "Deleting…" : "Delete"}
+              </button>
+            ) : null;
+          })()}
           <img
             src={lightboxUrl}
             alt="Generated image full screen"

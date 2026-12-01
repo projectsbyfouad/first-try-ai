@@ -433,9 +433,9 @@ export function IdeasPage() {
                 {active.prompts.map((p, i) => (
                   <li
                     key={`${p}-${i}`}
-                    className="flex items-start gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
+                    className="flex items-center gap-3 rounded-2xl border border-line bg-raised px-4 py-3"
                   >
-                    <span className="w-6 shrink-0 pt-0.5 text-[11px] text-ink-muted">{i + 1}</span>
+                    <span className="w-6 shrink-0 text-center text-[11px] text-ink-muted">{i + 1}</span>
                     <span className="min-w-0 flex-1 text-sm">{p}</span>
                     <button
                       type="button"
@@ -490,6 +490,7 @@ export function IdeasPage() {
                 <ImageMasonry
                   images={activeImages}
                   onSelect={setDetailId}
+                  maxColumns={5}
                 />
               )}
             </div>
@@ -656,6 +657,7 @@ export function IdeasPage() {
               selectedIds={picked}
               onSelect={togglePick}
               captionForImage={(image) => collectionCaption(image.id)}
+              maxColumns={5}
             />
           </div>
           <div className="border-t border-line px-4 py-3">

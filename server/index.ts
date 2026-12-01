@@ -8,7 +8,7 @@ import { config, hasGemini, hasOpenai } from "./config.ts";
 import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
 import { pingRedis } from "./redis.ts";
-import { ensureVolume, filesRoot } from "./storage.ts";
+import { deleteImagesByIds, ensureVolume, filesRoot } from "./storage.ts";
 import {
   createSurveyQuestion,
   generateIdeas,
@@ -570,7 +570,7 @@ app.post("/api/chats", async (req, res) => {
   // Create the thread before the conversation starts so generated images can
   // store this ID as their source and support later keep/delete decisions.
   const id = randomUUID();
-  const surveyLength = Math.min(8, Math.max(3, Number(req.body?.surveyLength) || 5));
+  const surveyLength = Math.min(8, Math.max(3, Number(req.body?.surveyLength) || 3));
   try {
     const { rows } = await pool.query(
       `INSERT INTO chat_threads (id, title, survey_length)
@@ -649,7 +649,7 @@ app.put("/api/chats/:id", async (req, res) => {
         title.trim(),
         archived,
         orientation,
-        Math.min(8, Math.max(3, Number(surveyLength) || 5)),
+        Math.min(8, Math.max(3, Number(surveyLength) || 3)),
         typeof idea === "string" ? idea : null,
         typeof revision === "string" ? revision : null,
         JSON.stringify(messages),
@@ -718,6 +718,26 @@ app.delete("/api/chats/:id", async (req, res) => {
 });
 
 app.use("/files", express.static(filesRoot(), { fallthrough: false }));
+
+app.delete("/api/images", async (req, res) => {
+  // Explicit gallery or in-app deletion removes rows and volume files without
+  // requiring the parent chat thread or expert batch to be deleted.
+  const { ids } = req.body ?? {};
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 100 ||
+    ids.some((id) => typeof id !== "string")
+  ) {
+    return res.status(400).json({ error: "ids must be a non-empty array of at most 100 strings" });
+  }
+  try {
+    const deleted = await deleteImagesByIds(ids);
+    res.json({ deleted: deleted.length, ids: deleted });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not delete images" });
+  }
+});
 
 app.get("/api/images", async (req, res) => {
   // Gallery pagination uses matching limit/offset and total queries so the UI

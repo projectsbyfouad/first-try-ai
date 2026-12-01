@@ -1,8 +1,10 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { config } from "./config.ts";
 import { pool } from "./db.ts";
+
+const IMAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 
 // The volume contains durable binary files; metadata remains in Postgres so
 // gallery queries can paginate without scanning the filesystem.
@@ -51,4 +53,50 @@ export async function saveGeneratedImage(input: {
   );
 
   return { id, url: `/files/${relativePath.replaceAll("\\", "/")}` };
+}
+
+/**
+ * Remove image metadata rows and their volume files. Collection links cascade
+ * via foreign keys. Callers may run this outside an existing transaction.
+ */
+export async function deleteImagesByIds(ids: string[]): Promise<string[]> {
+  const unique = [...new Set(ids.filter((id) => IMAGE_ID_PATTERN.test(id)))];
+  if (!unique.length) return [];
+
+  const client = await pool.connect();
+  let relativePaths: string[] = [];
+  let deletedIds: string[] = [];
+
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ id: string; relative_path: string }>(
+      `SELECT id, relative_path FROM images WHERE id = ANY($1::uuid[]) FOR UPDATE`,
+      [unique]
+    );
+    deletedIds = rows.map((row) => row.id);
+    relativePaths = rows.map((row) => row.relative_path);
+    if (deletedIds.length) {
+      await client.query(`DELETE FROM images WHERE id = ANY($1::uuid[])`, [deletedIds]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  const volume = path.resolve(filesRoot());
+  await Promise.allSettled(
+    relativePaths.map((relativePath) => {
+      const filePath = path.resolve(volume, relativePath);
+      const relativeToVolume = path.relative(volume, filePath);
+      if (relativeToVolume.startsWith("..") || path.isAbsolute(relativeToVolume)) {
+        return Promise.resolve();
+      }
+      return unlink(filePath);
+    })
+  );
+
+  return deletedIds;
 }

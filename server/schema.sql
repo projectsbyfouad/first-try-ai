@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS chat_threads (
   title text NOT NULL,
   archived boolean NOT NULL DEFAULT false,
   orientation text,
-  survey_length integer NOT NULL DEFAULT 5,
+  survey_length integer NOT NULL DEFAULT 3,
   idea text,
   revision text,
   messages jsonb NOT NULL DEFAULT '[]'::jsonb,

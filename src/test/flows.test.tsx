@@ -204,13 +204,49 @@ describe("core page flows", () => {
     expect(screen.getAllByText(prompt)).toHaveLength(2);
   });
 
-  it("paginates beyond the first gallery page and keeps the generated count accurate", async () => {
-    const allImages = Array.from({ length: 6 }, (_, index) => ({
+  it("deletes selected gallery images in multi-select mode", async () => {
+    const allImages = Array.from({ length: 3 }, (_, index) => ({
       id: `image-${index + 1}`,
       relative_path: `image-${index + 1}.png`,
       modelId: MODELS[0].id,
       prompt: `Sample generated image ${index + 1}`,
       generatedAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+      url: `/files/images/image-${index + 1}.png`,
+    }));
+    const deleteBodies: { ids: string[] }[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const requestUrl = new URL(String(input), "http://localhost");
+      if (requestUrl.pathname === "/api/images" && init?.method === "DELETE") {
+        const body = JSON.parse(String(init.body));
+        deleteBodies.push(body);
+        return response({ deleted: body.ids.length, ids: body.ids });
+      }
+      const limit = Number(requestUrl.searchParams.get("limit"));
+      const offset = Number(requestUrl.searchParams.get("offset"));
+      return response({ total: allImages.length, images: allImages.slice(offset, offset + limit) });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<GalleryPage />);
+
+    await screen.findByText(/3 generated/);
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("button", { name: /Select image: Sample generated image 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Select image: Sample generated image 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
+
+    await waitFor(() => expect(deleteBodies).toHaveLength(1));
+    expect(deleteBodies[0].ids).toEqual(["image-1", "image-2"]);
+    await waitFor(() => expect(screen.getByText(/1 generated/)).toBeInTheDocument());
+  });
+
+  it("paginates beyond the first gallery page and keeps the generated count accurate", async () => {
+    const allImages = Array.from({ length: 55 }, (_, index) => ({
+      id: `image-${index + 1}`,
+      relative_path: `image-${index + 1}.png`,
+      modelId: MODELS[0].id,
+      prompt: `Sample generated image ${index + 1}`,
+      generatedAt: new Date(Date.UTC(2026, 0, 1 + (index % 28), 0, 0, 0)).toISOString(),
       url: `/files/image-${index + 1}.png`,
     }));
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
@@ -223,17 +259,17 @@ describe("core page flows", () => {
     render(<GalleryPage />);
 
     expect(
-      await screen.findByText("Newest first · images only · 6 generated · 4 loaded")
+      await screen.findByText("Newest first · images only · 55 generated · 50 loaded")
     ).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /View image:/ })).toHaveLength(4);
+    expect(screen.getAllByRole("button", { name: /View image:/ })).toHaveLength(50);
 
-    fireEvent.click(screen.getByRole("button", { name: "Load more · 2 remaining" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more · 5 remaining" }));
     await waitFor(() =>
       expect(
-        screen.getByText("Newest first · images only · 6 generated · 6 loaded")
+        screen.getByText("Newest first · images only · 55 generated · 55 loaded")
       ).toBeInTheDocument()
     );
-    expect(screen.getAllByRole("button", { name: /View image:/ })).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: /View image:/ })).toHaveLength(55);
   });
 
   it("persists the selected theme and restores it in a new provider session", async () => {

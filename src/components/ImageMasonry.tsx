@@ -1,6 +1,12 @@
 import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
 import { formatWhen, type GalleryImage } from "../catalog/gallery";
 
+const COLUMN_LAYOUTS = {
+  // Ideas collections sit beside a sidebar, so cap width at five columns on xl.
+  5: "columns-2 gap-2 p-2 sm:columns-3 sm:gap-2.5 sm:p-3 md:columns-4 lg:columns-5 lg:gap-3 lg:p-4",
+  7: "columns-2 gap-2 p-2 sm:columns-3 sm:gap-2.5 sm:p-3 md:columns-4 lg:columns-5 lg:gap-3 lg:p-4 xl:columns-7",
+} as const;
+
 // Shared gallery grid for viewing images and selecting them into idea
 // collections; selection props are optional so read-only use stays simple.
 export function ImageMasonry({
@@ -9,15 +15,18 @@ export function ImageMasonry({
   selectedIds,
   selectable,
   captionForImage,
+  maxColumns = 7,
 }: {
   images: GalleryImage[];
   onSelect: (id: string) => void;
   selectedIds?: Set<string>;
   selectable?: boolean;
   captionForImage?: (image: GalleryImage) => string;
+  maxColumns?: 5 | 7;
 }) {
+  const layout = maxColumns === 5 ? COLUMN_LAYOUTS[5] : COLUMN_LAYOUTS[7];
   return (
-    <div className="columns-2 gap-2 p-2 sm:columns-3 sm:gap-2.5 sm:p-3 md:columns-4 lg:columns-5 lg:gap-3 lg:p-4 xl:columns-7">
+    <div className={layout}>
       {images.map((img) => {
         const on = selectedIds?.has(img.id);
         const caption = captionForImage?.(img);

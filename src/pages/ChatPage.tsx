@@ -19,6 +19,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
+import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 
 type Orientation = "square" | "landscape" | "portrait";
@@ -67,7 +68,7 @@ type Message =
       answered?: string;
     }
   | { id: string; role: "prompt"; text: string; approved?: boolean }
-  | { id: string; role: "images"; urls: string[]; models: string[] };
+  | { id: string; role: "images"; urls: string[]; models: string[]; imageIds?: string[] };
 
 export function ChatPage() {
   const { models } = useConfig();
@@ -88,7 +89,7 @@ export function ChatPage() {
   const [threadError, setThreadError] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
   const [orientation, setOrientation] = useState<Orientation | null>(null);
-  const [surveyLength, setSurveyLength] = useState(5);
+  const [surveyLength, setSurveyLength] = useState(3);
   const [surveyIndex, setSurveyIndex] = useState(0);
   const [surveyError, setSurveyError] = useState("");
   const [surveyRetry, setSurveyRetry] = useState<SurveyRequest | null>(null);
@@ -113,6 +114,8 @@ export function ChatPage() {
   const [deleteError, setDeleteError] = useState("");
   const [deletingThread, setDeletingThread] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
+  const [imageDeleteError, setImageDeleteError] = useState("");
 
   useEffect(() => {
     // Reconcile defaults with the server's provider-filtered model catalog,
@@ -342,7 +345,7 @@ export function ChatPage() {
       setLoadedThreadId(thread.id);
       setMessages(restoredMessages);
       setOrientation(thread.orientation);
-      setSurveyLength(thread.surveyLength ?? 5);
+      setSurveyLength(thread.surveyLength ?? 3);
       setSurveyAnswers(answers);
       setSurveyIndex(answers.length);
       setIdea(thread.idea ?? "");
@@ -402,6 +405,44 @@ export function ChatPage() {
     // Archive state stays in the same autosave path as other thread metadata,
     // and archived chats remain available in the All Threads drawer.
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived } : t)));
+  }
+
+  function resolveMessageImageId(message: Extract<Message, { role: "images" }>, index: number) {
+    return message.imageIds?.[index] ?? imageIdFromUrl(message.urls[index] ?? "");
+  }
+
+  async function deleteChatImage(messageId: string, index: number) {
+    const target = messages.find(
+      (message): message is Extract<Message, { role: "images" }> =>
+        message.id === messageId && message.role === "images"
+    );
+    if (!target) return;
+    const imageId = resolveMessageImageId(target, index);
+    if (!imageId) {
+      setImageDeleteError("This image can’t be deleted because its id is missing.");
+      return;
+    }
+    const removedUrl = target.urls[index];
+    setDeletingImageId(imageId);
+    setImageDeleteError("");
+    try {
+      await deleteGalleryImages([imageId]);
+      setMessages((prev) =>
+        prev.flatMap((message) => {
+          if (message.id !== messageId || message.role !== "images") return [message];
+          const urls = message.urls.filter((_, i) => i !== index);
+          const models = message.models.filter((_, i) => i !== index);
+          const imageIds = message.imageIds?.filter((_, i) => i !== index);
+          if (!urls.length) return [];
+          return [{ ...message, urls, models, ...(imageIds ? { imageIds } : {}) }];
+        })
+      );
+      if (lightboxUrl === removedUrl) setLightboxUrl(null);
+    } catch (error) {
+      setImageDeleteError(errorMessage(error));
+    } finally {
+      setDeletingImageId(null);
+    }
   }
 
   async function deleteThread(id: string, deleteImages: boolean) {
@@ -708,6 +749,7 @@ export function ChatPage() {
                 role: "images" as const,
                 models: data.images.map((image: { modelId: string }) => image.modelId),
                 urls: data.images.map((image: { url: string }) => image.url),
+                imageIds: data.images.map((image: { id: string }) => image.id),
               },
             ]
           : []),
@@ -889,6 +931,8 @@ export function ChatPage() {
                 onApprove={approvePrompt}
                 onRegenerate={regeneratePrompt}
                 onSelectImage={setLightboxUrl}
+                onDeleteImage={deleteChatImage}
+                deletingImageId={deletingImageId}
                 answering={stage !== "survey"}
                 generating={stage === "generating"}
                 canRegenerate={stage === "results"}
@@ -984,6 +1028,11 @@ export function ChatPage() {
               {stage === "thinking" ? "Preparing…" : "Send"}
             </button>
           </div>
+          {imageDeleteError && (
+            <p role="alert" className="mx-auto mt-2 w-full max-w-[1000px] text-sm text-red-700">
+              {imageDeleteError}
+            </p>
+          )}
           {(composerError || surveyError || optimizationError) && (
             <div className="mx-auto mt-2 flex w-full max-w-[1000px] items-center justify-between gap-3 text-sm text-red-700">
               <p
@@ -1033,7 +1082,7 @@ export function ChatPage() {
                 <IconX size={18} stroke={1.75} />
               </button>
             </div>
-            <div className="flex gap-1 px-5 pt-4">
+            <div className="flex gap-2 px-5 pb-1 pt-4">
               {(["active", "archived"] as const).map((tab) => (
                 <button
                   key={tab}
@@ -1046,44 +1095,48 @@ export function ChatPage() {
                 </button>
               ))}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {visibleThreads.length === 0 && (
                 <p className="px-2 py-8 text-center text-sm text-ink-muted">Nothing here yet.</p>
               )}
               {visibleThreads.map((t) => (
                 <div
                   key={t.id}
-                  className="mb-2 flex items-center justify-between rounded-2xl border border-line bg-raised px-4 py-3"
+                  className="flex items-center gap-3 rounded-2xl border border-line bg-raised px-4 py-3.5"
                 >
                   <button
-                    className="min-w-0 text-left"
+                    className="min-w-0 flex-1 text-left"
                     onClick={() => void selectThread(t.id)}
                   >
-                    <div className="truncate font-medium">{t.title}</div>
-                    <div className="text-[11px] text-ink-muted">{displayUpdated(t.updated)}</div>
+                    <div className="truncate font-medium leading-snug">{t.title}</div>
+                    <div className="mt-0.5 text-[11px] text-ink-muted">{displayUpdated(t.updated)}</div>
                   </button>
-                  <button
-                    onClick={() => archiveThread(t.id, !t.archived)}
-                    className="inline-flex items-center gap-1 text-xs text-indigo"
-                  >
-                    {t.archived ? (
-                      <IconArchiveOff size={14} stroke={1.75} />
-                    ) : (
-                      <IconArchive size={14} stroke={1.75} />
-                    )}
-                    {t.archived ? "Restore" : "Archive"}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setDeleteError("");
-                      setDeleteTarget(t);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs text-red-600"
-                    aria-label={`Delete ${t.title}`}
-                  >
-                    <IconTrash size={14} stroke={1.75} />
-                    Delete
-                  </button>
+                  <div className="flex shrink-0 items-center gap-3 border-l border-line pl-3">
+                    <button
+                      type="button"
+                      onClick={() => archiveThread(t.id, !t.archived)}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-indigo hover:bg-paper"
+                    >
+                      {t.archived ? (
+                        <IconArchiveOff size={14} stroke={1.75} />
+                      ) : (
+                        <IconArchive size={14} stroke={1.75} />
+                      )}
+                      {t.archived ? "Restore" : "Archive"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError("");
+                        setDeleteTarget(t);
+                      }}
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-red-600 hover:bg-red-50"
+                      aria-label={`Delete ${t.title}`}
+                    >
+                      <IconTrash size={14} stroke={1.75} />
+                      Delete
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1109,6 +1162,29 @@ export function ChatPage() {
           >
             <IconX size={20} stroke={1.75} />
           </button>
+          {(() => {
+            const imageId = imageIdFromUrl(lightboxUrl);
+            return imageId ? (
+              <button
+                type="button"
+                disabled={deletingImageId === imageId}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  const match = messages.find(
+                    (message): message is Extract<Message, { role: "images" }> =>
+                      message.role === "images" && message.urls.includes(lightboxUrl)
+                  );
+                  if (!match) return;
+                  const index = match.urls.indexOf(lightboxUrl);
+                  if (index >= 0) void deleteChatImage(match.id, index);
+                }}
+                className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+              >
+                <IconTrash size={16} stroke={1.75} />
+                {deletingImageId === imageId ? "Deleting…" : "Delete"}
+              </button>
+            ) : null;
+          })()}
           <img
             src={lightboxUrl}
             alt="Generated image full screen"
@@ -1286,6 +1362,8 @@ function MessageBubble({
   onApprove,
   onRegenerate,
   onSelectImage,
+  onDeleteImage,
+  deletingImageId,
   answering,
   generating,
   canRegenerate,
@@ -1299,6 +1377,8 @@ function MessageBubble({
   onApprove: (id: string) => void;
   onRegenerate: (id: string) => void;
   onSelectImage: (url: string) => void;
+  onDeleteImage: (messageId: string, index: number) => void;
+  deletingImageId: string | null;
   answering: boolean;
   generating: boolean;
   canRegenerate: boolean;
@@ -1408,22 +1488,37 @@ function MessageBubble({
   }
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      {message.urls.map((url, i) => (
-        <figure key={url} className="overflow-hidden rounded-2xl border border-line bg-paper-2">
-          <button
-            type="button"
-            onClick={() => onSelectImage(url)}
-            aria-label="View full size image"
-            className="block w-full cursor-zoom-in"
-          >
-            <img src={url} alt="" className={`w-full object-cover ${aspect}`} />
-          </button>
-          <figcaption className="px-3 py-2 text-[11px] text-ink-muted">
-            {/* Map internal model IDs to their formal display names for the image caption. */}
-            {modelDisplayName(message.models[i] ?? message.models[0])}
-          </figcaption>
-        </figure>
-      ))}
+      {message.urls.map((url, i) => {
+        const imageId = message.imageIds?.[i] ?? imageIdFromUrl(url);
+        const deleting = imageId !== null && deletingImageId === imageId;
+        return (
+          <figure key={`${url}-${i}`} className="overflow-hidden rounded-2xl border border-line bg-paper-2">
+            <button
+              type="button"
+              onClick={() => onSelectImage(url)}
+              aria-label="View full size image"
+              className="block w-full cursor-zoom-in"
+            >
+              <img src={url} alt="" className={`w-full object-cover ${aspect}`} />
+            </button>
+            <figcaption className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-ink-muted">
+              <span>{modelDisplayName(message.models[i] ?? message.models[0])}</span>
+              {imageId && (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => onDeleteImage(message.id, i)}
+                  aria-label="Delete generated image"
+                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <IconTrash size={13} stroke={1.75} />
+                  {deleting ? "Deleting…" : "Delete"}
+                </button>
+              )}
+            </figcaption>
+          </figure>
+        );
+      })}
     </div>
   );
 }

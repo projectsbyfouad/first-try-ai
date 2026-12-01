@@ -1,5 +1,6 @@
-import { IconChevronDown } from "@tabler/icons-react";
+import { IconChevronDown, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
+import { deleteGalleryImages } from "../catalog/deleteImages";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
@@ -14,6 +15,11 @@ export function GalleryPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [bulkConfirm, setBulkConfirm] = useState(false);
 
   async function loadImages(offset: number) {
     // Offset zero replaces the gallery after a refresh; later offsets append
@@ -29,7 +35,7 @@ export function GalleryPage() {
         prompt: image.prompt ?? "",
         generatedAt: new Date(image.generatedAt),
       }));
-      setImages((prev) => offset === 0 ? loaded : [...prev, ...loaded]);
+      setImages((prev) => (offset === 0 ? loaded : [...prev, ...loaded]));
       setTotal(data.total);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the gallery.");
@@ -43,27 +49,139 @@ export function GalleryPage() {
   }, []);
 
   const active = images.find((img) => img.id === activeId) ?? null;
-  // Compare loaded count with the server's total to decide whether another
-  // page can be requested without guessing from the returned batch size.
   const hasMore = images.length < total;
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setBulkConfirm(false);
+    setDeleteError("");
+  }
+
+  function removeFromGallery(deletedIds: string[]) {
+    const removed = new Set(deletedIds);
+    setImages((prev) => prev.filter((img) => !removed.has(img.id)));
+    setTotal((prev) => Math.max(0, prev - deletedIds.length));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      deletedIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    if (activeId && removed.has(activeId)) setActiveId(null);
+  }
+
+  async function deleteOne(id: string) {
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const deleted = await deleteGalleryImages([id]);
+      removeFromGallery(deleted);
+      setActiveId(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not delete this image.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function deleteSelected() {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const deleted = await deleteGalleryImages(ids);
+      removeFromGallery(deleted);
+      setBulkConfirm(false);
+      exitSelectMode();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not delete selected images.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function onMasonrySelect(id: string) {
+    if (selectMode) toggleSelect(id);
+    else setActiveId(id);
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-end justify-between border-b border-line px-4 py-3 md:px-6">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-3 md:px-6">
         <div>
           <h1 className="font-serif text-2xl md:text-3xl">Gallery</h1>
           <p className="text-[12px] text-ink-muted">
             Newest first · images only · {total} generated · {images.length} loaded
+            {selectMode ? ` · ${selectedIds.size} selected` : ""}
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectMode ? (
+            <>
+              <button
+                type="button"
+                onClick={exitSelectMode}
+                className="rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0 || deleting}
+                onClick={() => setBulkConfirm(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-40"
+              >
+                <IconTrash size={16} stroke={1.75} />
+                Delete {selectedIds.size > 0 ? selectedIds.size : ""}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode(true);
+                setDeleteError("");
+              }}
+              className="rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2"
+            >
+              Select
+            </button>
+          )}
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {error && <p role="alert" className="m-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        {!loading && !error && images.length === 0 && (
-          <p className="px-4 py-16 text-center text-sm text-ink-muted">Your generated images will appear here.</p>
+        {error && (
+          <p role="alert" className="m-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+            {error}
+          </p>
         )}
-        <ImageMasonry images={images} onSelect={setActiveId} />
+        {deleteError && (
+          <p role="alert" className="mx-4 mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+            {deleteError}
+          </p>
+        )}
+        {!loading && !error && images.length === 0 && (
+          <p className="px-4 py-16 text-center text-sm text-ink-muted">
+            Your generated images will appear here.
+          </p>
+        )}
+        <ImageMasonry
+          images={images}
+          selectable={selectMode}
+          selectedIds={selectedIds}
+          onSelect={onMasonrySelect}
+        />
         {hasMore && (
           <div className="flex justify-center pb-10 pt-2">
             <button
@@ -78,7 +196,58 @@ export function GalleryPage() {
         )}
       </div>
 
-      {active && <ImageDetailModal image={active} onClose={() => setActiveId(null)} />}
+      {active && (
+        <ImageDetailModal
+          image={active}
+          onClose={() => setActiveId(null)}
+          onDelete={() => void deleteOne(active.id)}
+          deleting={deleting}
+        />
+      )}
+
+      {bulkConfirm && (
+        <div
+          className="fixed inset-0 z-30 flex items-center justify-center bg-ink/50 p-4"
+          onClick={() => {
+            if (!deleting) setBulkConfirm(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gallery-bulk-delete-title"
+            className="w-full max-w-md rounded-3xl border border-line bg-paper p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="gallery-bulk-delete-title" className="font-serif text-2xl">
+              Delete {selectedIds.size} image{selectedIds.size === 1 ? "" : "s"}?
+            </h2>
+            <p className="mt-2 text-sm text-ink-muted">
+              This permanently removes the selected images from your gallery. This action can’t be
+              undone.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setBulkConfirm(false)}
+                className="rounded-xl border border-line px-4 py-2.5 text-sm hover:bg-paper-2 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void deleteSelected()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <IconTrash size={16} stroke={1.75} />
+                {deleting ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
