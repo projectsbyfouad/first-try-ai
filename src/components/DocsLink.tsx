@@ -6,11 +6,8 @@ import { IconBook } from "@tabler/icons-react";
  * Usage instructions live on a separate docs site rather than being copied
  * into this app, so every in-product "how to use" control should go through
  * this component and keep the same destination, new-tab behavior, and label.
- *
- * The guide currently ships from the Railway preview host. Switch DOCS_URL to
- * https://docs.firsttry.ai once that custom domain is attached.
  */
-export const DOCS_URL = "https://ftai-documentation-production.up.railway.app";
+export const DOCS_URL = "https://docs.firsttry.ai";
 
 type DocsLinkProps = {
   compact?: boolean;
