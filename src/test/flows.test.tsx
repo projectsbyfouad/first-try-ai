@@ -82,6 +82,78 @@ describe("core page flows", () => {
     });
   });
 
+  it("switches survey answer branches with the on-card navigator", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/chats") {
+        return response({
+          threads: [
+            {
+              id: "chat-fork",
+              title: "Fox paths",
+              archived: false,
+              updated: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url === "/api/chats/chat-fork") {
+        if (init?.method === "PUT") return response({ updated: "2026-01-01T00:00:00.000Z" });
+        return response({
+          id: "chat-fork",
+          title: "Fox paths",
+          archived: false,
+          orientation: "square",
+          surveyLength: 3,
+          idea: "A fox",
+          revision: "",
+          messages: [
+            {
+              id: "s1",
+              role: "survey",
+              question: "What setting?",
+              options: ["Pine forest", "Open field", "Mountain ridge"],
+              answered: "Open field",
+              activeBranch: 1,
+              branches: [
+                {
+                  answer: "Pine forest",
+                  continuation: [
+                    { id: "u1", role: "user", text: "Pine forest" },
+                    { id: "a1", role: "assistant", text: "Pine path" },
+                  ],
+                },
+                {
+                  answer: "Open field",
+                  continuation: [
+                    { id: "u2", role: "user", text: "Open field" },
+                    { id: "a2", role: "assistant", text: "Field path" },
+                  ],
+                },
+              ],
+            },
+            { id: "u2", role: "user", text: "Open field" },
+            { id: "a2", role: "assistant", text: "Field path" },
+          ],
+          updated: "2026-01-01T00:00:00.000Z",
+        });
+      }
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/chat?thread=chat-fork"]}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Field path")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Previous answer branch" }));
+    expect(await screen.findByText("Pine path")).toBeInTheDocument();
+    expect(screen.queryByText("Field path")).not.toBeInTheDocument();
+  });
+
   it("regenerates chat images from an approved prompt with updated model selection", async () => {
     const generateBodies: { modelIds: string[]; prompt: string }[] = [];
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

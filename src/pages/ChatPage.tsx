@@ -2,6 +2,8 @@ import {
   IconArchive,
   IconArchiveOff,
   IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
   IconCpu,
   IconLoader2,
   IconList,
@@ -21,8 +23,16 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
-
-type Orientation = "square" | "landscape" | "portrait";
+import {
+  commitSurveyForkBranch,
+  forkNavigation,
+  prepareSurveyFork,
+  stepSurveyBranch,
+  surveyAnswersFromMessages,
+  syncActiveBranchContinuation,
+} from "../chat/forking";
+import type { Message, Orientation, Stage } from "../chat/types";
+import { deriveWorkflowFromMessages } from "../chat/workflow";
 type SurveyRequest = {
   subject: string;
   revisionText: string;
@@ -35,18 +45,6 @@ type OptimizeRequest = {
   answers: { question: string; answer: string }[];
   revision: string;
 };
-// The stage is the workflow state machine: it controls which answer,
-// generation, or prompt-approval actions are currently legal in the UI.
-type Stage =
-  | "idle"
-  | "orientation"
-  | "chatting"
-  | "survey"
-  | "thinking"
-  | "prompt"
-  | "generating"
-  | "results";
-
 type Thread = {
   id: string;
   title: string;
@@ -54,21 +52,6 @@ type Thread = {
   updated: string;
   imageCount?: number;
 };
-
-// Messages use a discriminated union so persisted chat history can restore
-// interactive surveys, approval prompts, and generated image groups.
-type Message =
-  | { id: string; role: "user"; text: string }
-  | { id: string; role: "assistant"; text: string; alert?: boolean }
-  | {
-      id: string;
-      role: "survey";
-      question: string;
-      options: [string, string, string];
-      answered?: string;
-    }
-  | { id: string; role: "prompt"; text: string; approved?: boolean }
-  | { id: string; role: "images"; urls: string[]; models: string[]; imageIds?: string[] };
 
 export function ChatPage() {
   const { models } = useConfig();
@@ -90,7 +73,6 @@ export function ChatPage() {
   const [stage, setStage] = useState<Stage>("idle");
   const [orientation, setOrientation] = useState<Orientation | null>(null);
   const [surveyLength, setSurveyLength] = useState(3);
-  const [surveyIndex, setSurveyIndex] = useState(0);
   const [surveyError, setSurveyError] = useState("");
   const [surveyRetry, setSurveyRetry] = useState<SurveyRequest | null>(null);
   const [optimizationError, setOptimizationError] = useState("");
@@ -105,7 +87,6 @@ export function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [idea, setIdea] = useState("");
   const [revision, setRevision] = useState("");
-  const [surveyAnswers, setSurveyAnswers] = useState<{ question: string; answer: string }[]>([]);
   const [selectedModels, setSelectedModels] = useState<string[]>([...DEFAULT_MODEL_IDS]);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -243,6 +224,7 @@ export function ChatPage() {
     // overwriting server data while its fetch is still in flight.
     const timeout = window.setTimeout(async () => {
       try {
+        const persistedMessages = syncActiveBranchContinuation(messages);
         const response = await fetch(`/api/chats/${activeId}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -253,7 +235,7 @@ export function ChatPage() {
             surveyLength,
             idea,
             revision,
-            messages,
+            messages: persistedMessages,
           }),
         });
         const data = await response.json();
@@ -288,10 +270,8 @@ export function ChatPage() {
     setLoadedThreadId(null);
     setMessages([]);
     setOrientation(null);
-    setSurveyIndex(0);
     setIdea("");
     setRevision("");
-    setSurveyAnswers([]);
     setStage("orientation");
     setListOpen(false);
     setComposer("");
@@ -328,17 +308,7 @@ export function ChatPage() {
       const thread = await response.json();
       if (!response.ok) throw new Error(thread.error || "Could not load this chat.");
       const restoredMessages = (thread.messages ?? []) as Message[];
-      const answers = restoredMessages.flatMap((message) =>
-        message.role === "survey" && message.answered
-          ? [{ question: message.question, answer: message.answered }]
-          : []
-      );
-      const pendingSurvey = [...restoredMessages].reverse().find(
-        (message) => message.role === "survey" && !message.answered
-      );
-      const pendingPrompt = [...restoredMessages].reverse().find(
-        (message) => message.role === "prompt" && !message.approved
-      );
+      const workflow = deriveWorkflowFromMessages(restoredMessages, thread.orientation);
       setThreads((prev) => prev.map((item) => item.id === thread.id ? { ...item, ...thread } : item));
       skipNextSaveRef.current = true;
       setActiveId(thread.id);
@@ -346,22 +316,10 @@ export function ChatPage() {
       setMessages(restoredMessages);
       setOrientation(thread.orientation);
       setSurveyLength(thread.surveyLength ?? 3);
-      setSurveyAnswers(answers);
-      setSurveyIndex(answers.length);
-      setIdea(thread.idea ?? "");
-      setRevision(thread.revision ?? "");
+      setIdea(thread.idea?.trim() ? thread.idea : workflow.idea);
+      setRevision(thread.revision?.trim() ? thread.revision : workflow.revision);
       setComposer("");
-      setStage(
-        !thread.orientation
-          ? "orientation"
-          : pendingSurvey
-            ? "survey"
-            : pendingPrompt
-              ? "prompt"
-              : restoredMessages.some((message) => message.role === "images")
-                ? "results"
-                : "chatting"
-      );
+      setStage(workflow.stage);
       setListOpen(false);
     } catch (error) {
       setStage("idle");
@@ -521,8 +479,6 @@ export function ChatPage() {
       setMessages(next);
       setIdea(text);
       setRevision("");
-      setSurveyAnswers([]);
-      setSurveyIndex(0);
       if (await askSurveyQuestion(text, "", [], 0)) setComposer("");
       return;
     }
@@ -530,8 +486,6 @@ export function ChatPage() {
     if (stage === "results" || stage === "prompt") {
       setMessages(next);
       setRevision(text);
-      setSurveyAnswers([]);
-      setSurveyIndex(0);
       if (await askSurveyQuestion(idea, text, [], 0)) setComposer("");
       return;
     }
@@ -603,7 +557,6 @@ export function ChatPage() {
           : []),
         { id: uid(), role: "survey", question: data.question, options: data.options },
       ]);
-      setSurveyIndex(index);
       setStage("survey");
       setSurveyRetry(null);
       return true;
@@ -673,22 +626,78 @@ export function ChatPage() {
     void prepareOptimizedPrompt(optimizationRetry);
   }
 
+  function applyMessagePath(nextMessages: Message[]) {
+    const workflow = deriveWorkflowFromMessages(nextMessages, orientation);
+    setMessages(nextMessages);
+    setIdea(workflow.idea);
+    setRevision(workflow.revision);
+    setStage(workflow.stage);
+    setGenerationRetry(null);
+    setSurveyError("");
+    setOptimizationError("");
+  }
+
+  function changeSurveyBranch(messageId: string, direction: -1 | 1) {
+    if (stage === "thinking" || stage === "generating") return;
+    const next = stepSurveyBranch(messages, messageId, direction);
+    if (!next) return;
+    applyMessagePath(next);
+  }
+
   async function answerSurvey(messageId: string, answer: string) {
     // Record the answer before asking for the next question. At the configured
     // final question, replace the survey loop with a prompt awaiting approval.
+    // Picking a different option on an answered survey forks the path and keeps
+    // the previous continuation in branch storage on that survey message.
     const survey = messages.find((m) => m.id === messageId && m.role === "survey");
-    if (!survey || survey.role !== "survey" || survey.answered || stage !== "survey") return;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === messageId && m.role === "survey" ? { ...m, answered: answer } : m))
+    if (!survey || survey.role !== "survey" || stage === "thinking" || stage === "generating") {
+      return;
+    }
+
+    let workingMessages = messages;
+
+    if (survey.answered) {
+      if (survey.answered === answer) return;
+      const forked = prepareSurveyFork(messages, messageId, answer);
+      if (!forked) return;
+      const switched = forked.find((m) => m.id === messageId && m.role === "survey");
+      if (switched?.role === "survey" && switched.answered === answer) {
+        applyMessagePath(forked);
+        return;
+      }
+      workingMessages = forked;
+      applyMessagePath(workingMessages);
+    } else if (stage !== "survey") {
+      return;
+    }
+
+    const activeSurvey = workingMessages.find((m) => m.id === messageId && m.role === "survey");
+    if (!activeSurvey || activeSurvey.role !== "survey") return;
+
+    const pathContext = deriveWorkflowFromMessages(workingMessages, orientation);
+    const answersBefore = surveyAnswersFromMessages(workingMessages);
+    const answers = [...answersBefore, { question: activeSurvey.question, answer }];
+
+    workingMessages = workingMessages.map((m) =>
+      m.id === messageId && m.role === "survey" ? { ...m, answered: answer } : m
     );
+    workingMessages = [...workingMessages, { id: uid(), role: "user", text: answer }];
     setCustomAnswer("");
-    const answers = [...surveyAnswers, { question: survey.question, answer }];
-    setSurveyAnswers(answers);
-    setMessages((prev) => [...prev, { id: uid(), role: "user", text: answer }]);
-    const maxQuestions = revision.trim() ? 2 : surveyLength;
-    const nextIndex = surveyIndex + 1;
+    setMessages(workingMessages);
+
+    const maxQuestions = pathContext.revision.trim() ? 2 : surveyLength;
+    const nextIndex = answers.length;
     if (nextIndex < maxQuestions) {
-      await askSurveyQuestion(idea, revision, answers, nextIndex);
+      if (
+        await askSurveyQuestion(
+          pathContext.idea,
+          pathContext.revision,
+          answers,
+          nextIndex
+        )
+      ) {
+        setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
+      }
       return;
     }
     if (!isOrientation(orientation)) {
@@ -696,7 +705,13 @@ export function ChatPage() {
       setStage("orientation");
       return;
     }
-    await prepareOptimizedPrompt({ idea, orientation, answers, revision });
+    await prepareOptimizedPrompt({
+      idea: pathContext.idea,
+      orientation,
+      answers,
+      revision: pathContext.revision,
+    });
+    setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
   }
 
   async function generateImagesForPrompt(
@@ -928,12 +943,14 @@ export function ChatPage() {
                 customAnswer={customAnswer}
                 setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
+                onChangeBranch={changeSurveyBranch}
                 onApprove={approvePrompt}
                 onRegenerate={regeneratePrompt}
                 onSelectImage={setLightboxUrl}
                 onDeleteImage={deleteChatImage}
                 deletingImageId={deletingImageId}
-                answering={stage !== "survey"}
+                stage={stage}
+                workflowBusy={stage === "thinking" || stage === "generating"}
                 generating={stage === "generating"}
                 canRegenerate={stage === "results"}
                 generationFailed={
@@ -1359,27 +1376,31 @@ function MessageBubble({
   customAnswer,
   setCustomAnswer,
   onAnswer,
+  onChangeBranch,
   onApprove,
   onRegenerate,
   onSelectImage,
   onDeleteImage,
   deletingImageId,
-  answering,
+  stage,
+  workflowBusy,
   generating,
   canRegenerate,
   generationFailed,
 }: {
   message: Message;
+  stage: Stage;
   aspect: string;
   customAnswer: string;
   setCustomAnswer: (s: string) => void;
   onAnswer: (id: string, answer: string) => void;
+  onChangeBranch: (id: string, direction: -1 | 1) => void;
   onApprove: (id: string) => void;
   onRegenerate: (id: string) => void;
   onSelectImage: (url: string) => void;
   onDeleteImage: (messageId: string, index: number) => void;
   deletingImageId: string | null;
-  answering: boolean;
+  workflowBusy: boolean;
   generating: boolean;
   canRegenerate: boolean;
   generationFailed: boolean;
@@ -1402,14 +1423,53 @@ function MessageBubble({
     );
   }
   if (message.role === "survey") {
+    const branchNav = forkNavigation(message);
+    const pendingSurvey = !message.answered;
+    const forkLocked =
+      workflowBusy || generating || (pendingSurvey && stage !== "survey");
     return (
       <div className="rounded-3xl border border-line bg-raised p-5">
-        <p className="font-serif text-xl">{message.question}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <p className="font-serif text-xl">{message.question}</p>
+          {branchNav && (
+            <div
+              className="flex items-center gap-1 rounded-full border border-line bg-paper px-1 py-0.5 text-xs text-ink-muted"
+              aria-label={`Answer branch ${branchNav.index + 1} of ${branchNav.total}`}
+            >
+              <button
+                type="button"
+                disabled={!branchNav.canPrev || forkLocked}
+                onClick={() => onChangeBranch(message.id, -1)}
+                className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
+                aria-label="Previous answer branch"
+              >
+                <IconChevronLeft size={16} stroke={1.75} />
+              </button>
+              <span className="min-w-[3.5rem] text-center tabular-nums">
+                {branchNav.index + 1} / {branchNav.total}
+              </span>
+              <button
+                type="button"
+                disabled={!branchNav.canNext || forkLocked}
+                onClick={() => onChangeBranch(message.id, 1)}
+                className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
+                aria-label="Next answer branch"
+              >
+                <IconChevronRight size={16} stroke={1.75} />
+              </button>
+            </div>
+          )}
+        </div>
+        {message.answered && !forkLocked && (
+          <p className="mt-2 text-xs text-ink-muted">
+            Pick another option to explore a different branch, or use the arrows to switch paths you already tried.
+          </p>
+        )}
         <div className="mt-4 grid gap-2">
           {message.options.map((opt) => (
             <button
               key={opt}
-              disabled={!!message.answered || answering}
+              disabled={forkLocked || (!!message.answered && message.answered === opt)}
               onClick={() => onAnswer(message.id, opt)}
               className={`rounded-xl border px-4 py-3 text-left text-sm ${
                 message.answered === opt
@@ -1421,18 +1481,20 @@ function MessageBubble({
             </button>
           ))}
         </div>
-        {!message.answered && !answering && (
+        {(!message.answered || (!forkLocked && message.answered)) && (
           <form
             className="mt-3 flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (customAnswer.trim()) onAnswer(message.id, customAnswer.trim());
+              const value = customAnswer.trim();
+              if (!value || (message.answered === value)) return;
+              onAnswer(message.id, value);
             }}
           >
             <input
               value={customAnswer}
               onChange={(e) => setCustomAnswer(e.target.value)}
-              placeholder="Type your own…"
+              placeholder={message.answered ? "Try a different custom answer…" : "Type your own…"}
               className="flex-1 rounded-xl border border-line px-3 py-2 text-sm outline-none focus:border-indigo"
             />
             <button className="rounded-xl bg-paper-2 px-3 text-sm">Use</button>
