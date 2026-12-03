@@ -60,6 +60,7 @@ export function ChatPage() {
   const handledRouteRef = useRef("");
   const conversationScrollRef = useRef<HTMLDivElement>(null);
   const lastScrolledThreadRef = useRef<string | null>(null);
+  const skipNextAutoScrollRef = useRef(false);
   // Keep server-backed thread summaries separate from the active conversation:
   // the summary list powers navigation, while messages and workflow state are
   // loaded only for the currently selected thread.
@@ -165,6 +166,13 @@ export function ChatPage() {
     if (loadedThreadId && lastScrolledThreadRef.current !== loadedThreadId) {
       lastScrolledThreadRef.current = loadedThreadId;
       conversation.scrollTop = conversation.scrollHeight;
+      return;
+    }
+
+    // Preserve the user's current scroll position when switching between
+    // saved survey branches so the viewport does not jump to the bottom.
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
       return;
     }
 
@@ -641,6 +649,7 @@ export function ChatPage() {
     if (stage === "thinking" || stage === "generating") return;
     const next = stepSurveyBranch(messages, messageId, direction);
     if (!next) return;
+    skipNextAutoScrollRef.current = true;
     applyMessagePath(next);
   }
 
@@ -935,11 +944,16 @@ export function ChatPage() {
               />
             )}
 
-            {messages.map((m) => (
-              <MessageBubble
-                key={m.id}
-                message={m}
-                aspect={aspect}
+            {messages.map((m, index) => {
+              const prevMessage = index > 0 ? messages[index - 1] : undefined;
+              const userBranchSurvey =
+                m.role === "user" && prevMessage?.role === "survey" ? prevMessage : undefined;
+              return (
+                <MessageBubble
+                  key={m.id}
+                  message={m}
+                  userBranchSurvey={userBranchSurvey}
+                  aspect={aspect}
                 customAnswer={customAnswer}
                 setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
@@ -953,11 +967,12 @@ export function ChatPage() {
                 workflowBusy={stage === "thinking" || stage === "generating"}
                 generating={stage === "generating"}
                 canRegenerate={stage === "results"}
-                generationFailed={
-                  m.role === "prompt" && generationRetry?.promptId === m.id
-                }
-              />
-            ))}
+                  generationFailed={
+                    m.role === "prompt" && generationRetry?.promptId === m.id
+                  }
+                />
+              );
+            })}
           </div>
 
           {showModels && (
@@ -1372,6 +1387,7 @@ function ChatSetupPanel({
 
 function MessageBubble({
   message,
+  userBranchSurvey,
   aspect,
   customAnswer,
   setCustomAnswer,
@@ -1389,6 +1405,7 @@ function MessageBubble({
   generationFailed,
 }: {
   message: Message;
+  userBranchSurvey?: Extract<Message, { role: "survey" }>;
   stage: Stage;
   aspect: string;
   customAnswer: string;
@@ -1406,9 +1423,41 @@ function MessageBubble({
   generationFailed: boolean;
 }) {
   if (message.role === "user") {
+    const branchNav = userBranchSurvey ? forkNavigation(userBranchSurvey) : null;
+    const forkLocked = workflowBusy || generating;
     return (
-      <div className="ml-auto max-w-[80%] rounded-2xl rounded-br-md bg-ink px-4 py-3 text-sm text-paper">
-        {message.text}
+      <div className="ml-auto flex max-w-[80%] flex-col items-end">
+        <div className="rounded-2xl rounded-br-md bg-ink px-4 py-3 text-sm text-paper">
+          {message.text}
+        </div>
+        {branchNav && userBranchSurvey && (
+          <div
+            className="mt-1.5 flex items-center gap-1 rounded-full border border-line bg-paper px-1 py-0.5 text-xs text-ink-muted"
+            aria-label={`Answer branch ${branchNav.index + 1} of ${branchNav.total}`}
+          >
+            <button
+              type="button"
+              disabled={!branchNav.canPrev || forkLocked}
+              onClick={() => onChangeBranch(userBranchSurvey.id, -1)}
+              className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
+              aria-label="Previous answer branch"
+            >
+              <IconChevronLeft size={16} stroke={1.75} />
+            </button>
+            <span className="min-w-[3.5rem] text-center tabular-nums">
+              {branchNav.index + 1} / {branchNav.total}
+            </span>
+            <button
+              type="button"
+              disabled={!branchNav.canNext || forkLocked}
+              onClick={() => onChangeBranch(userBranchSurvey.id, 1)}
+              className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
+              aria-label="Next answer branch"
+            >
+              <IconChevronRight size={16} stroke={1.75} />
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -1423,43 +1472,12 @@ function MessageBubble({
     );
   }
   if (message.role === "survey") {
-    const branchNav = forkNavigation(message);
     const pendingSurvey = !message.answered;
     const forkLocked =
       workflowBusy || generating || (pendingSurvey && stage !== "survey");
     return (
       <div className="rounded-3xl border border-line bg-raised p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="font-serif text-xl">{message.question}</p>
-          {branchNav && (
-            <div
-              className="flex items-center gap-1 rounded-full border border-line bg-paper px-1 py-0.5 text-xs text-ink-muted"
-              aria-label={`Answer branch ${branchNav.index + 1} of ${branchNav.total}`}
-            >
-              <button
-                type="button"
-                disabled={!branchNav.canPrev || forkLocked}
-                onClick={() => onChangeBranch(message.id, -1)}
-                className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
-                aria-label="Previous answer branch"
-              >
-                <IconChevronLeft size={16} stroke={1.75} />
-              </button>
-              <span className="min-w-[3.5rem] text-center tabular-nums">
-                {branchNav.index + 1} / {branchNav.total}
-              </span>
-              <button
-                type="button"
-                disabled={!branchNav.canNext || forkLocked}
-                onClick={() => onChangeBranch(message.id, 1)}
-                className="rounded-full p-1 hover:bg-paper-2 disabled:opacity-40"
-                aria-label="Next answer branch"
-              >
-                <IconChevronRight size={16} stroke={1.75} />
-              </button>
-            </div>
-          )}
-        </div>
+        <p className="font-serif text-xl">{message.question}</p>
         {message.answered && !forkLocked && (
           <p className="mt-2 text-xs text-ink-muted">
             Pick another option to explore a different branch, or use the arrows to switch paths you already tried.
