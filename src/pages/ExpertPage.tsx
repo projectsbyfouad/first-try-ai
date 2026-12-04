@@ -13,6 +13,10 @@ import { useEffect, useState } from "react";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
+import {
+  MASONRY_COLUMN_SPECS,
+  MasonryColumnLayout,
+} from "../components/MasonryColumnLayout";
 
 type ImageResult = {
   id: string;
@@ -531,23 +535,25 @@ export function ExpertPage() {
                     {batch.images.length} image{batch.images.length === 1 ? "" : "s"} · grouped by
                     prompt
                   </p>
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    {batch.images.map((img) => (
-                      <figure
-                        key={img.id}
-                        className="overflow-hidden rounded-2xl border border-line bg-paper-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setLightboxUrl(img.url)}
-                          aria-label="View full size image"
-                          className="block w-full cursor-zoom-in"
-                        >
-                          {/* Keep intrinsic aspect from generation (square, portrait, landscape)
-                              instead of cropping every thumbnail to 1:1. */}
-                          <img src={img.url} alt="" className="block h-auto w-full" />
-                        </button>
-                        <figcaption className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="mt-4">
+                    <MasonryColumnLayout
+                      items={batch.images}
+                      columnSpec={MASONRY_COLUMN_SPECS.expert}
+                      gapClassName="gap-3"
+                      getKey={(img) => img.id}
+                      renderItem={(img) => (
+                        <figure className="overflow-hidden rounded-2xl border border-line bg-paper-2">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxUrl(img.url)}
+                            aria-label="View full size image"
+                            className="block w-full cursor-zoom-in"
+                          >
+                            {/* Keep intrinsic aspect from generation (square, portrait, landscape)
+                                instead of cropping every thumbnail to 1:1. */}
+                            <img src={img.url} alt="" className="block h-auto w-full" />
+                          </button>
+                          <figcaption className="flex items-center justify-between gap-2 px-3 py-2">
                             <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
                             <button
                               type="button"
@@ -559,9 +565,10 @@ export function ExpertPage() {
                               <IconTrash size={13} stroke={1.75} />
                               {deletingImageId === img.id ? "Deleting…" : "Delete"}
                             </button>
-                        </figcaption>
-                      </figure>
-                    ))}
+                          </figcaption>
+                        </figure>
+                      )}
+                    />
                   </div>
                 </article>
               ))}

@@ -1,11 +1,8 @@
 import { IconSquare, IconSquareCheckFilled } from "@tabler/icons-react";
 import { formatWhen, type GalleryImage } from "../catalog/gallery";
+import { MASONRY_COLUMN_SPECS, MasonryColumnLayout } from "./MasonryColumnLayout";
 
-const COLUMN_LAYOUTS = {
-  // Ideas collections sit beside a sidebar, so cap width at five columns on xl.
-  5: "columns-2 gap-2 p-2 sm:columns-3 sm:gap-2.5 sm:p-3 md:columns-4 lg:columns-5 lg:gap-3 lg:p-4",
-  7: "columns-2 gap-2 p-2 sm:columns-3 sm:gap-2.5 sm:p-3 md:columns-4 lg:columns-5 lg:gap-3 lg:p-4 xl:columns-7",
-} as const;
+const SHELL_PADDING = "p-2 sm:p-3 lg:p-4" as const;
 
 // Shared gallery grid for viewing images and selecting them into idea
 // collections; selection props are optional so read-only use stays simple.
@@ -24,10 +21,16 @@ export function ImageMasonry({
   captionForImage?: (image: GalleryImage) => string;
   maxColumns?: 5 | 7;
 }) {
-  const layout = maxColumns === 5 ? COLUMN_LAYOUTS[5] : COLUMN_LAYOUTS[7];
+  const columnSpec =
+    maxColumns === 5 ? MASONRY_COLUMN_SPECS.gallery5 : MASONRY_COLUMN_SPECS.gallery7;
   return (
-    <div className={layout}>
-      {images.map((img) => {
+    <MasonryColumnLayout
+      items={images}
+      columnSpec={columnSpec}
+      className={SHELL_PADDING}
+      gapClassName="gap-2 sm:gap-2.5 lg:gap-3"
+      getKey={(img) => img.id}
+      renderItem={(img) => {
         const on = selectedIds?.has(img.id);
         const caption = captionForImage?.(img);
         // Give each image action context in screen readers; selectable uses
@@ -37,13 +40,12 @@ export function ImageMasonry({
         }, generated ${formatWhen(img.generatedAt)}${caption ? `; ${caption}` : ""}`;
         return (
           <button
-            key={img.id}
             type="button"
             onClick={() => onSelect(img.id)}
             aria-label={accessibleName}
             title={accessibleName}
             aria-pressed={selectable ? on : undefined}
-            className={`relative mb-2 block w-full break-inside-avoid overflow-hidden rounded-lg bg-paper-2 sm:mb-2.5 lg:mb-3 ${
+            className={`relative block w-full overflow-hidden rounded-lg bg-paper-2 ${
               on ? "ring-2 ring-indigo ring-offset-2 ring-offset-paper" : ""
             }`}
           >
@@ -68,7 +70,7 @@ export function ImageMasonry({
             )}
           </button>
         );
-      })}
-    </div>
+      }}
+    />
   );
 }
