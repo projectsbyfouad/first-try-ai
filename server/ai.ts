@@ -120,8 +120,8 @@ export async function createSurveyQuestion(input: {
   // stages rely on either a completed revision check or three usable choices.
   const isRevision = Boolean(input.revision?.trim());
   const systemPrompt = isRevision
-    ? "You are an art director helping someone refine an existing image prompt. They requested a revision. Ask at most 2 concise clarifying questions ONLY if the revision is ambiguous or underspecified; if the revision is already clear enough to write a revised prompt, set done to true with an empty question and empty options array. Otherwise set done to false, ask one concise question tailored to the revision, and give exactly three distinct short answer options. Return only JSON with keys done (boolean), question (string), and options (array of strings)."
-    : "You are an art director helping someone specify an image. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys done (boolean, always false), question (string), and options (an array of three strings).";
+    ? "You are an art director helping someone refine an existing image prompt. They requested a revision. Refuse any non-image requests by stating that you only assist with image generation. Ask at most 2 concise clarifying questions ONLY if the revision is ambiguous or underspecified; if the revision is already clear enough to write a revised prompt, set done to true with an empty question and empty options array. Otherwise set done to false, ask one concise question tailored to the revision, and give exactly three distinct short answer options. Return only JSON with keys done (boolean), question (string), and options (array of strings)."
+    : "You are an art director helping someone specify an image. Refuse any non-image requests (such as general chat, coding, writing, or questions unrelated to creating an image) by stating that you only assist with image generation. Ask one concise, useful question at a time. Questions must be tailored to the requested subject and must not change it. Give exactly three distinct short answer options. Return only JSON with keys done (boolean, always false), question (string), and options (an array of three strings).";
   const output = await generateText(
     systemPrompt,
     JSON.stringify(input),
@@ -152,7 +152,7 @@ export async function optimizePrompt(input: {
   // Preserve the user's subject and survey context in the model request, then
   // reject empty or malformed output before it can be approved for generation.
   const output = await generateText(
-    "You are an expert image-prompt writer. Produce one polished, concrete image-generation prompt. Preserve the user's exact core subject and requested scene; never substitute another subject or setting. Incorporate their survey answers and revision, add useful composition, lighting, style, and material details only where consistent, and do not mention the instructions. Return only JSON with a single string key named prompt.",
+    "You are an expert image-prompt writer. Refuse any non-image requests by stating that you only assist with image generation. Produce one polished, concrete image-generation prompt. Preserve the user's exact core subject and requested scene; never substitute another subject or setting. Incorporate their survey answers and revision, add useful composition, lighting, style, and material details only where consistent, and do not mention the instructions. Return only JSON with a single string key named prompt.",
     JSON.stringify(input),
     PROMPT_RESPONSE_SCHEMA
   );
