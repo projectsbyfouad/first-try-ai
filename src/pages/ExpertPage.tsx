@@ -11,6 +11,7 @@ import {
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
+import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 import {
@@ -71,6 +72,8 @@ export function ExpertPage() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
+  /** Tracks the generated image ID awaiting UI delete confirmation. */
+  const [pendingDeleteImageId, setPendingDeleteImageId] = useState<string | null>(null);
   const [imageDeleteError, setImageDeleteError] = useState("");
 
   useEffect(() => {
@@ -275,6 +278,7 @@ export function ExpertPage() {
         }))
       );
       if (lightboxUrl && imageIdFromUrl(lightboxUrl) === imageId) setLightboxUrl(null);
+      setPendingDeleteImageId(null);
     } catch (error) {
       setImageDeleteError(error instanceof Error ? error.message : "Could not delete this image.");
     } finally {
@@ -558,7 +562,10 @@ export function ExpertPage() {
                             <button
                               type="button"
                               disabled={deletingImageId === img.id}
-                              onClick={() => void deleteExpertImage(img.id)}
+                              onClick={() => {
+                                setImageDeleteError("");
+                                setPendingDeleteImageId(img.id);
+                              }}
                               aria-label="Delete generated image"
                               className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50"
                             >
@@ -605,7 +612,8 @@ export function ExpertPage() {
                 disabled={deletingImageId === imageId}
                 onClick={(event) => {
                   event.stopPropagation();
-                  void deleteExpertImage(imageId);
+                  setImageDeleteError("");
+                  setPendingDeleteImageId(imageId);
                 }}
                 className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
               >
@@ -621,6 +629,20 @@ export function ExpertPage() {
             onClick={(event) => event.stopPropagation()}
           />
         </div>
+      )}
+
+      {pendingDeleteImageId && (
+        <ConfirmDeleteModal
+          title="Delete image?"
+          description="This permanently removes this image from your gallery. This action can’t be undone."
+          pending={deletingImageId === pendingDeleteImageId}
+          error={imageDeleteError}
+          onCancel={() => {
+            setPendingDeleteImageId(null);
+            setImageDeleteError("");
+          }}
+          onConfirm={() => void deleteExpertImage(pendingDeleteImageId)}
+        />
       )}
 
       {modelsOpen && (

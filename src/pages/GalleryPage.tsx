@@ -1,6 +1,7 @@
 import { IconChevronDown, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { deleteGalleryImages } from "../catalog/deleteImages";
+import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
@@ -19,6 +20,8 @@ export function GalleryPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  /** Tracks the single image ID awaiting UI delete confirmation from the detail modal. */
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [bulkConfirm, setBulkConfirm] = useState(false);
 
   async function loadImages(offset: number) {
@@ -85,6 +88,7 @@ export function GalleryPage() {
     try {
       const deleted = await deleteGalleryImages([id]);
       removeFromGallery(deleted);
+      setPendingDeleteId(null);
       setActiveId(null);
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Could not delete this image.");
@@ -200,8 +204,25 @@ export function GalleryPage() {
         <ImageDetailModal
           image={active}
           onClose={() => setActiveId(null)}
-          onDelete={() => void deleteOne(active.id)}
+          onDelete={() => {
+            setDeleteError("");
+            setPendingDeleteId(active.id);
+          }}
           deleting={deleting}
+        />
+      )}
+
+      {pendingDeleteId && (
+        <ConfirmDeleteModal
+          title="Delete image?"
+          description="This permanently removes this image from your gallery. This action can’t be undone."
+          pending={deleting}
+          error={deleteError}
+          onCancel={() => {
+            setPendingDeleteId(null);
+            setDeleteError("");
+          }}
+          onConfirm={() => void deleteOne(pendingDeleteId)}
         />
       )}
 

@@ -22,6 +22,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
+import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 import {
   commitSurveyForkBranch,
@@ -98,6 +99,11 @@ export function ChatPage() {
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
   const [imageDeleteError, setImageDeleteError] = useState("");
+  /** Tracks the chat message image (messageId + index) awaiting UI delete confirmation. */
+  const [pendingImageDelete, setPendingImageDelete] = useState<{
+    messageId: string;
+    index: number;
+  } | null>(null);
 
   useEffect(() => {
     // Reconcile defaults with the server's provider-filtered model catalog,
@@ -377,6 +383,11 @@ export function ChatPage() {
     return message.imageIds?.[index] ?? imageIdFromUrl(message.urls[index] ?? "");
   }
 
+  function requestDeleteChatImage(messageId: string, index: number) {
+    setImageDeleteError("");
+    setPendingImageDelete({ messageId, index });
+  }
+
   async function deleteChatImage(messageId: string, index: number) {
     const target = messages.find(
       (message): message is Extract<Message, { role: "images" }> =>
@@ -404,6 +415,7 @@ export function ChatPage() {
         })
       );
       if (lightboxUrl === removedUrl) setLightboxUrl(null);
+      setPendingImageDelete(null);
     } catch (error) {
       setImageDeleteError(errorMessage(error));
     } finally {
@@ -961,7 +973,7 @@ export function ChatPage() {
                 onApprove={approvePrompt}
                 onRegenerate={regeneratePrompt}
                 onSelectImage={setLightboxUrl}
-                onDeleteImage={deleteChatImage}
+                onDeleteImage={requestDeleteChatImage}
                 deletingImageId={deletingImageId}
                 stage={stage}
                 workflowBusy={stage === "thinking" || stage === "generating"}
@@ -1208,7 +1220,7 @@ export function ChatPage() {
                   );
                   if (!match) return;
                   const index = match.urls.indexOf(lightboxUrl);
-                  if (index >= 0) void deleteChatImage(match.id, index);
+                  if (index >= 0) requestDeleteChatImage(match.id, index);
                 }}
                 className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
               >
@@ -1224,6 +1236,22 @@ export function ChatPage() {
             onClick={(event) => event.stopPropagation()}
           />
         </div>
+      )}
+
+      {pendingImageDelete && (
+        <ConfirmDeleteModal
+          title="Delete image?"
+          description="This permanently removes this image from your gallery. This action can’t be undone."
+          pending={deletingImageId !== null}
+          error={imageDeleteError}
+          onCancel={() => {
+            setPendingImageDelete(null);
+            setImageDeleteError("");
+          }}
+          onConfirm={() =>
+            void deleteChatImage(pendingImageDelete.messageId, pendingImageDelete.index)
+          }
+        />
       )}
 
       {deleteTarget && (

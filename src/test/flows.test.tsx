@@ -366,4 +366,46 @@ describe("core page flows", () => {
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "dark" })).toBeInTheDocument());
   });
+
+  it("requires UI confirmation before deleting a single gallery image", async () => {
+    const allImages = [
+      {
+        id: "image-1",
+        relative_path: "image-1.png",
+        modelId: MODELS[0].id,
+        prompt: "Sample generated image 1",
+        generatedAt: "2026-01-01T00:00:00.000Z",
+        url: "/files/images/image-1.png",
+      },
+    ];
+    const deleteBodies: { ids: string[] }[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const requestUrl = new URL(String(input), "http://localhost");
+      if (requestUrl.pathname === "/api/images" && init?.method === "DELETE") {
+        const body = JSON.parse(String(init.body));
+        deleteBodies.push(body);
+        return response({ deleted: body.ids.length, ids: body.ids });
+      }
+      return response({ total: allImages.length, images: allImages });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<GalleryPage />);
+
+    await screen.findByText(/1 generated/);
+    fireEvent.click(screen.getByRole("button", { name: /Sample generated image 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+
+    expect(screen.getByRole("heading", { name: "Delete image?" })).toBeInTheDocument();
+    expect(deleteBodies).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("heading", { name: "Delete image?" })).not.toBeInTheDocument();
+    expect(deleteBodies).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete image" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
+
+    await waitFor(() => expect(deleteBodies).toHaveLength(1));
+    expect(deleteBodies[0].ids).toEqual(["image-1"]);
+  });
 });
