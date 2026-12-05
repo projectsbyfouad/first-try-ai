@@ -516,7 +516,7 @@ export function ExpertPage() {
               {sorted.map((batch) => (
                 <article key={batch.id} className="rounded-3xl border border-line bg-raised p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="max-w-[720px]">
+                    <div className="w-full">
                       <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
                         Submitted prompt for this batch
                       </p>
@@ -567,10 +567,10 @@ export function ExpertPage() {
                                 setPendingDeleteImageId(img.id);
                               }}
                               aria-label="Delete generated image"
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50"
+                              title="Delete generated image"
+                              className="inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
                             >
                               <IconTrash size={13} stroke={1.75} />
-                              {deletingImageId === img.id ? "Deleting…" : "Delete"}
                             </button>
                           </figcaption>
                         </figure>

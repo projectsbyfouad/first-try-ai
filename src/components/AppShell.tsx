@@ -91,7 +91,7 @@ export function AppShell() {
                 }`
               }
             >
-              <span className="block truncate text-[13px] font-medium">{chat.title}</span>
+              <span className="block truncate text-[13px] font-medium" title={chat.title}>{chat.title}</span>
             </NavLink>
           ))}
           {recentChats.length === 0 && (
