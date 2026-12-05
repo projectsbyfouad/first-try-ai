@@ -55,6 +55,21 @@ type Thread = {
   imageCount?: number;
 };
 
+// Snapshot of the active conversation used to queue autosaves. Copied when a
+// save is enqueued so a later render cannot change a request already in line.
+type ChatSnapshot = {
+  id: string;
+  loadedThreadId: string | null;
+  title: string;
+  archived: boolean;
+  orientation: Orientation | null;
+  surveyLength: number;
+  idea: string;
+  revision: string;
+  messages: Message[];
+  dirty: boolean;
+};
+
 export function ChatPage() {
   const { models } = useConfig();
   const location = useLocation();
@@ -70,6 +85,20 @@ export function ChatPage() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
   const skipNextSaveRef = useRef(false);
+  // Serializes chat writes so a slow save cannot finish after a newer snapshot.
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const saveSeqRef = useRef(0);
+  const threadsRef = useRef(threads);
+  const deletedThreadIdsRef = useRef(new Set<string>());
+  const snapshotRef = useRef<ChatSnapshot | null>(null);
+  const flushSaveRef = useRef<() => void>(() => {});
+  // Bumped when the user leaves the conversation so in-flight AI results
+  // are written back to the thread they started on, not the one now on screen.
+  const flowEpochRef = useRef(0);
+  const loadEpochRef = useRef(0);
+  const actionLockRef = useRef(false);
+  const creatingThreadRef = useRef<Promise<Thread | null> | null>(null);
+  threadsRef.current = threads;
   const [threadError, setThreadError] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
   const [orientation, setOrientation] = useState<Orientation | null>(null);
@@ -83,7 +112,6 @@ export function ChatPage() {
     modelIds: string[];
   } | null>(null);
   const [composerError, setComposerError] = useState("");
-  const [customAnswer, setCustomAnswer] = useState("");
   const [composer, setComposer] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [idea, setIdea] = useState("");
@@ -144,14 +172,39 @@ export function ChatPage() {
 
   useEffect(() => {
     // Load summaries once; opening a thread fetches its larger message history
-    // on demand so the initial sidebar request stays lightweight.
+    // on demand so the initial sidebar request stays lightweight. Merge with
+    // anything created while this request was in flight so a new chat is not
+    // wiped by a stale list response.
+    let cancelled = false;
     fetch("/api/chats")
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not load chat history.");
-        setThreads(data.threads);
+        if (cancelled) return;
+        setThreads((prev) => {
+          const incoming = Array.isArray(data.threads) ? (data.threads as Thread[]) : [];
+          if (prev.length === 0) return incoming;
+          const byId = new Map(incoming.map((thread) => [thread.id, thread]));
+          for (const thread of prev) {
+            const loaded = byId.get(thread.id);
+            byId.set(
+              thread.id,
+              loaded
+                ? { ...loaded, ...thread, imageCount: thread.imageCount ?? loaded.imageCount }
+                : thread
+            );
+          }
+          return [...byId.values()].sort(
+            (a, b) => new Date(b.updated).getTime() - new Date(a.updated).getTime()
+          );
+        });
       })
-      .catch((error) => setThreadError(errorMessage(error)));
+      .catch((error) => {
+        if (!cancelled) setThreadError(errorMessage(error));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -231,6 +284,142 @@ export function ChatPage() {
   const needsSetup =
   (stage === "idle" && !activeId) || stage === "orientation";
 
+  snapshotRef.current = {
+    id: activeId ?? "",
+    loadedThreadId,
+    title: activeThread?.title ?? "New chat",
+    archived: activeThread?.archived ?? false,
+    orientation,
+    surveyLength,
+    idea,
+    revision,
+    messages,
+    dirty:
+      snapshotRef.current?.id === (activeId ?? "") &&
+      snapshotRef.current.loadedThreadId === loadedThreadId
+        ? snapshotRef.current.dirty
+        : false,
+  };
+
+  function updateThread(id: string, patch: Partial<Thread>) {
+    const next = threadsRef.current.map((thread) => (thread.id === id ? { ...thread, ...patch } : thread));
+    threadsRef.current = next;
+    setThreads(next);
+  }
+
+  function enqueueSave(snapshot: ChatSnapshot) {
+    if (!snapshot.id || deletedThreadIdsRef.current.has(snapshot.id)) return;
+    const seq = ++saveSeqRef.current;
+    const payload = { ...snapshot, messages: snapshot.messages };
+    // Chain onto the previous write. The request body is sent only when this
+    // turn runs, and the title is read then, so an older PUT cannot finish
+    // after a newer one or overwrite a title that arrived while it waited.
+    saveQueueRef.current = saveQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (deletedThreadIdsRef.current.has(payload.id)) return;
+        const latest = threadsRef.current.find((thread) => thread.id === payload.id);
+        try {
+          const response = await fetch(`/api/chats/${payload.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: latest?.title ?? payload.title,
+              archived: latest?.archived ?? payload.archived,
+              orientation: payload.orientation,
+              surveyLength: payload.surveyLength,
+              idea: payload.idea,
+              revision: payload.revision,
+              messages: syncActiveBranchContinuation(payload.messages),
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (deletedThreadIdsRef.current.has(payload.id)) return;
+          if (!response.ok) throw new Error(data.error || "Could not save this chat.");
+          if (data.updated) {
+            updateThread(payload.id, { updated: data.updated });
+            setThreads((prev) =>
+              [...prev].sort((a, b) => new Date(b.updated).getTime() - new Date(a.updated).getTime())
+            );
+          }
+          if (seq === saveSeqRef.current) setThreadError("");
+          window.dispatchEvent(new Event("chats-updated"));
+        } catch (error) {
+          if (deletedThreadIdsRef.current.has(payload.id) || seq !== saveSeqRef.current) return;
+          setThreadError(errorMessage(error));
+        }
+      });
+  }
+
+  function enqueueTitlePatch(id: string) {
+    const seq = ++saveSeqRef.current;
+    saveQueueRef.current = saveQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (deletedThreadIdsRef.current.has(id)) return;
+        const title = threadsRef.current.find((thread) => thread.id === id)?.title;
+        if (!title) return;
+        try {
+          const response = await fetch(`/api/chats/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title }),
+          });
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.error || "Could not rename this chat.");
+          }
+          if (seq === saveSeqRef.current) setThreadError("");
+          window.dispatchEvent(new Event("chats-updated"));
+        } catch (error) {
+          if (deletedThreadIdsRef.current.has(id) || seq !== saveSeqRef.current) return;
+          setThreadError(errorMessage(error));
+        }
+      });
+  }
+
+  function flushDirtySnapshot() {
+    const snap = snapshotRef.current;
+    if (!snap?.dirty || !snap.id || snap.loadedThreadId !== snap.id) return;
+    snap.dirty = false;
+    enqueueSave(snap);
+  }
+  flushSaveRef.current = flushDirtySnapshot;
+
+  function publishMessages(
+    epoch: number,
+    threadId: string | null,
+    nextMessages: Message[],
+    nextStage?: Stage,
+    fields?: { idea?: string; revision?: string }
+  ) {
+    if (epoch === flowEpochRef.current) {
+      setMessages(nextMessages);
+      if (fields?.idea !== undefined) setIdea(fields.idea);
+      if (fields?.revision !== undefined) setRevision(fields.revision);
+      if (nextStage) setStage(nextStage);
+      return;
+    }
+    // The user moved to another thread while this request was running.
+    // Persist the finished transcript onto the original thread.
+    if (!threadId) return;
+    const snap = snapshotRef.current;
+    const listed = threadsRef.current.find((thread) => thread.id === threadId);
+    const sameThread = snap?.id === threadId;
+    enqueueSave({
+      id: threadId,
+      loadedThreadId: threadId,
+      title: listed?.title ?? (sameThread ? snap.title : "New chat"),
+      archived: listed?.archived ?? false,
+      orientation: sameThread ? snap.orientation : orientation,
+      surveyLength: sameThread ? snap.surveyLength : surveyLength,
+      idea: fields?.idea ?? (sameThread ? snap.idea : idea),
+      revision: fields?.revision ?? (sameThread ? snap.revision : revision),
+      messages: nextMessages,
+      dirty: false,
+    });
+  }
+
   function completeSetup() {
     if (!isOrientation(orientation)) return;
     setComposerError("");
@@ -250,47 +439,23 @@ export function ChatPage() {
   useEffect(() => {
     if (!activeId || loadedThreadId !== activeId || !activeThread) return;
     // Skip the autosave that would otherwise fire immediately after hydrating
-    // a thread from GET /api/chats/:id.
+    // a thread from GET /api/chats/:id. Depend on title and archived, not the
+    // thread object: applying the saved timestamp must not schedule another save.
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
+      if (snapshotRef.current) snapshotRef.current.dirty = false;
       return;
     }
-    // Debounce autosaves because each answer/message can update several fields.
-    // The loadedThreadId guard prevents a partially restored conversation from
-    // overwriting server data while its fetch is still in flight.
-    const timeout = window.setTimeout(async () => {
-      try {
-        const persistedMessages = syncActiveBranchContinuation(messages);
-        const response = await fetch(`/api/chats/${activeId}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: activeThread.title,
-            archived: activeThread.archived,
-            orientation,
-            surveyLength,
-            idea,
-            revision,
-            messages: persistedMessages,
-          }),
-        });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not save this chat.");
-        setThreadError("");
-        if (data.updated) {
-          setThreads((prev) =>
-            prev
-              .map((t) => (t.id === activeId ? { ...t, updated: data.updated } : t))
-              .sort((a, b) => new Date(b.updated).getTime() - new Date(a.updated).getTime())
-          );
-        }
-        window.dispatchEvent(new Event("chats-updated"));
-      } catch (error) {
-        setThreadError(errorMessage(error));
-      }
-    }, 250);
+    if (snapshotRef.current) snapshotRef.current.dirty = true;
+    const timeout = window.setTimeout(() => flushSaveRef.current(), 250);
     return () => window.clearTimeout(timeout);
-  }, [activeId, loadedThreadId, activeThread, orientation, surveyLength, idea, revision, messages]);
+  }, [activeId, loadedThreadId, activeThread?.title, activeThread?.archived, orientation, surveyLength, idea, revision, messages]);
+
+  useEffect(() => {
+    // Flush a pending edit when leaving the page so the debounce window is
+    // not dropped on navigation.
+    return () => flushSaveRef.current();
+  }, []);
 
   const aspect = useMemo(() => {
     if (orientation === "landscape") return "aspect-[3/2]";
@@ -301,6 +466,11 @@ export function ChatPage() {
   function startNewChat() {
     // Lazy-create threads: reset local state to a blank chat without hitting
     // POST /api/chats until the user actually sends their first message.
+    // Bump the epoch first so a survey or generation still in flight cannot
+    // write its result into this blank conversation.
+    flowEpochRef.current += 1;
+    loadEpochRef.current += 1;
+    flushSaveRef.current();
     setThreadError("");
     setActiveId(null);
     setLoadedThreadId(null);
@@ -314,37 +484,59 @@ export function ChatPage() {
 
   async function ensureThread(): Promise<Thread | null> {
     if (activeThread) return activeThread;
-    try {
-      const response = await fetch("/api/chats", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ surveyLength }),
-      });
-      const thread = await response.json();
-      if (!response.ok) throw new Error(thread.error || "Could not create a chat.");
-      setThreads((prev) => [thread, ...prev]);
-      setActiveId(thread.id);
-      setLoadedThreadId(thread.id);
-      return thread;
-    } catch (error) {
-      setThreadError(errorMessage(error));
-      return null;
-    }
+    // Share one creation request across double-submits. The second call would
+    // otherwise still see a null active thread until React re-renders.
+    if (creatingThreadRef.current) return creatingThreadRef.current;
+    const epoch = flowEpochRef.current;
+    const pending = (async () => {
+      try {
+        const response = await fetch("/api/chats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ surveyLength }),
+        });
+        const thread = await response.json();
+        if (!response.ok) throw new Error(thread.error || "Could not create a chat.");
+        if (epoch !== flowEpochRef.current) return null;
+        const next = [thread as Thread, ...threadsRef.current.filter((item) => item.id !== thread.id)];
+        threadsRef.current = next;
+        setThreads(next);
+        setActiveId(thread.id);
+        setLoadedThreadId(thread.id);
+        return thread as Thread;
+      } catch (error) {
+        setThreadError(errorMessage(error));
+        return null;
+      } finally {
+        creatingThreadRef.current = null;
+      }
+    })();
+    creatingThreadRef.current = pending;
+    return pending;
   }
 
   async function selectThread(threadId: string) {
     // Restore both persisted messages and derived workflow state. Deriving the
     // current stage from unanswered surveys/prompts lets users resume midway.
+    // Wait for queued saves of the previous thread so a reload cannot fetch
+    // a snapshot that an in-flight save is about to replace.
+    flowEpochRef.current += 1;
+    const epoch = flowEpochRef.current;
+    const loadEpoch = ++loadEpochRef.current;
+    flushSaveRef.current();
     setThreadError("");
     setLoadedThreadId(null);
     setStage("thinking");
     try {
+      await saveQueueRef.current;
+      if (epoch !== flowEpochRef.current || loadEpoch !== loadEpochRef.current) return;
       const response = await fetch(`/api/chats/${threadId}`);
       const thread = await response.json();
+      if (epoch !== flowEpochRef.current || loadEpoch !== loadEpochRef.current) return;
       if (!response.ok) throw new Error(thread.error || "Could not load this chat.");
       const restoredMessages = (thread.messages ?? []) as Message[];
       const workflow = deriveWorkflowFromMessages(restoredMessages, thread.orientation);
-      setThreads((prev) => prev.map((item) => item.id === thread.id ? { ...item, ...thread } : item));
+      updateThread(thread.id, thread);
       skipNextSaveRef.current = true;
       setActiveId(thread.id);
       setLoadedThreadId(thread.id);
@@ -356,6 +548,7 @@ export function ChatPage() {
       setComposer("");
       setStage(workflow.stage);
     } catch (error) {
+      if (loadEpoch !== loadEpochRef.current) return;
       setStage("idle");
       setThreadError(errorMessage(error));
     }
@@ -364,7 +557,7 @@ export function ChatPage() {
   function renameThread(id: string, title: string) {
     // Renames are optimistic: autosave persists the updated summary shortly
     // after this state change, keeping the title responsive while typing.
-    setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
+    updateThread(id, { title });
   }
 
   async function generateThreadTitle(id: string, ideaText: string, fallbackTitle: string) {
@@ -381,13 +574,12 @@ export function ChatPage() {
       if (!response.ok) throw new Error(data.error || "Could not name this chat.");
       const title = typeof data.title === "string" ? data.title.trim() : "";
       if (!title) return;
-      setThreads((prev) =>
-        prev.map((thread) =>
-          thread.id === id && thread.title === fallbackTitle
-            ? { ...thread, title }
-            : thread
-        )
-      );
+      const current = threadsRef.current.find((thread) => thread.id === id);
+      if (!current || current.title !== fallbackTitle) return;
+      updateThread(id, { title });
+      // Patch the title on the save queue so it still lands if the user has
+      // already left this thread, without replacing the message snapshot.
+      enqueueTitlePatch(id);
     } catch {
       // The readable fallback title remains if the text provider is unavailable.
     }
@@ -396,7 +588,7 @@ export function ChatPage() {
   function archiveThread(id: string, archived: boolean) {
     // Archive state stays in the same autosave path as other thread metadata,
     // and archived chats remain available in the All Threads drawer.
-    setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived } : t)));
+    updateThread(id, { archived });
   }
 
   function resolveMessageImageId(message: Extract<Message, { role: "images" }>, index: number) {
@@ -420,10 +612,13 @@ export function ChatPage() {
       return;
     }
     const removedUrl = target.urls[index];
+    const epoch = flowEpochRef.current;
     setDeletingImageId(imageId);
     setImageDeleteError("");
     try {
       await deleteGalleryImages([imageId]);
+      // Ignore the result if the user opened another thread while it deleted.
+      if (epoch !== flowEpochRef.current) return;
       setMessages((prev) =>
         prev.flatMap((message) => {
           if (message.id !== messageId || message.role !== "images") return [message];
@@ -437,6 +632,7 @@ export function ChatPage() {
       if (lightboxUrl === removedUrl) setLightboxUrl(null);
       setPendingImageDelete(null);
     } catch (error) {
+      if (epoch !== flowEpochRef.current) return;
       setImageDeleteError(errorMessage(error));
     } finally {
       setDeletingImageId(null);
@@ -446,6 +642,13 @@ export function ChatPage() {
   async function deleteThread(id: string, deleteImages: boolean) {
     // The modal supplies the user's explicit image-retention choice; the server
     // applies it transactionally before this page removes the thread locally.
+    // Ignore queued saves for this id so they cannot recreate it or surface a
+    // 404 after a successful delete.
+    deletedThreadIdsRef.current.add(id);
+    if (activeId === id) {
+      flowEpochRef.current += 1;
+      loadEpochRef.current += 1;
+    }
     setDeletingThread(true);
     setDeleteError("");
     try {
@@ -455,7 +658,9 @@ export function ChatPage() {
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not delete this chat.");
-      setThreads((prev) => prev.filter((thread) => thread.id !== id));
+      const nextThreads = threadsRef.current.filter((thread) => thread.id !== id);
+      threadsRef.current = nextThreads;
+      setThreads(nextThreads);
       if (activeId === id) {
         setActiveId(null);
         setLoadedThreadId(null);
@@ -470,6 +675,7 @@ export function ChatPage() {
       setDeleteTarget(null);
       window.dispatchEvent(new Event("chats-updated"));
     } catch (error) {
+      deletedThreadIdsRef.current.delete(id);
       setDeleteError(errorMessage(error));
     } finally {
       setDeletingThread(false);
@@ -487,7 +693,9 @@ export function ChatPage() {
   async function sendIdea() {
     // Route the composer text according to workflow stage: it starts a survey
     // or becomes a revision, while survey answers and prompt approval use their
-    // dedicated controls below.
+    // dedicated controls below. The lock closes the gap before React disables
+    // the button, so a double Enter cannot create two threads.
+    if (actionLockRef.current) return;
     const text = composer.trim();
     if (needsSetup || stage === "thinking" || stage === "generating") return;
     if (!text) {
@@ -500,6 +708,8 @@ export function ChatPage() {
       setStage("orientation");
       return;
     }
+    actionLockRef.current = true;
+    const epoch = flowEpochRef.current;
     setComposerError("");
     setSurveyError("");
     setSurveyRetry(null);
@@ -508,60 +718,76 @@ export function ChatPage() {
     const userMsg: Message = { id: uid(), role: "user", text };
     const next: Message[] = [...messages, userMsg];
 
-    if (stage === "idle" || stage === "chatting") {
-      const thread = await ensureThread();
-      if (!thread) return;
-      if (thread.title === "New chat") {
-        const fallbackTitle = text.split(/\s+/).slice(0, 5).join(" ");
-        renameThread(thread.id, fallbackTitle);
-        void generateThreadTitle(thread.id, text, fallbackTitle);
+    try {
+      if (stage === "idle" || stage === "chatting") {
+        const thread = await ensureThread();
+        if (epoch !== flowEpochRef.current || !thread) return;
+        if (thread.title === "New chat") {
+          const fallbackTitle = text.split(/\s+/).slice(0, 5).join(" ");
+          renameThread(thread.id, fallbackTitle);
+          void generateThreadTitle(thread.id, text, fallbackTitle);
+        }
+        if (await askSurveyQuestion(text, "", [], 0, next, thread.id, { idea: text, revision: "" }, epoch)) {
+          if (epoch === flowEpochRef.current) setComposer("");
+        }
+        return;
       }
-      setMessages(next);
-      setIdea(text);
-      setRevision("");
-      if (await askSurveyQuestion(text, "", [], 0)) setComposer("");
-      return;
-    }
 
-    if (stage === "results" || stage === "prompt") {
-      setMessages(next);
-      setRevision(text);
-      if (await askSurveyQuestion(idea, text, [], 0)) setComposer("");
-      return;
-    }
+      if (stage === "results" || stage === "prompt") {
+        if (await askSurveyQuestion(idea, text, [], 0, next, activeId, { idea, revision: text }, epoch)) {
+          if (epoch === flowEpochRef.current) setComposer("");
+        }
+        return;
+      }
 
-    setMessages(next);
-    setComposer("");
+      publishMessages(epoch, activeId, next);
+      if (epoch === flowEpochRef.current) setComposer("");
+    } finally {
+      actionLockRef.current = false;
+    }
   }
 
   async function askSurveyQuestion(
     subject: string,
     revisionText: string,
     answers: { question: string; answer: string }[],
-    index: number
+    index: number,
+    baseMessages: Message[] = messages,
+    threadId: string | null = activeId,
+    fields?: { idea?: string; revision?: string },
+    epoch: number = flowEpochRef.current
   ): Promise<boolean> {
     // Insert a temporary assistant message so the user gets immediate feedback
     // while the selected text provider prepares a context-aware question.
+    // Messages are built from the caller's array, not from setState, so a
+    // thread switch during the request cannot mix this result into another chat.
     const request: SurveyRequest = { subject, revisionText, answers, index };
     if (!isOrientation(orientation)) {
-      setSurveyRetry(request);
-      setSurveyError("Choose an image orientation before preparing the survey.");
-      setStage("orientation");
+      if (epoch === flowEpochRef.current) {
+        setSurveyRetry(request);
+        setSurveyError("Choose an image orientation before preparing the survey.");
+        setStage("orientation");
+      }
       return false;
     }
     const isRevision = Boolean(revisionText.trim());
     const maxQuestions = isRevision ? 2 : surveyLength;
     const loadingId = uid();
-    setSurveyError("");
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: loadingId,
-        role: "assistant",
-        text: index === 0 ? (isRevision ? "Reviewing your revision…" : "Preparing your survey…") : "Choosing the next question…",
-      },
-    ]);
-    setStage("thinking");
+    const loadingText =
+      index === 0
+        ? isRevision
+          ? "Reviewing your revision…"
+          : "Preparing your survey…"
+        : "Choosing the next question…";
+    const withLoading: Message[] = [
+      ...baseMessages,
+      { id: loadingId, role: "assistant", text: loadingText },
+    ];
+    if (epoch === flowEpochRef.current) {
+      setSurveyError("");
+      setSurveyRetry(null);
+    }
+    publishMessages(epoch, threadId, withLoading, "thinking", fields);
     try {
       const response = await fetch("/api/chat/survey", {
         method: "POST",
@@ -577,13 +803,20 @@ export function ChatPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not prepare the survey.");
+      const withoutLoading = withLoading.filter((message) => message.id !== loadingId);
       if (isRevision && data.done) {
-        setMessages((prev) => prev.filter((m) => m.id !== loadingId));
-        await prepareOptimizedPrompt({ idea: subject, orientation, answers, revision: revisionText });
+        publishMessages(epoch, threadId, withoutLoading, "thinking", fields);
+        await prepareOptimizedPrompt(
+          { idea: subject, orientation, answers, revision: revisionText },
+          withoutLoading,
+          threadId,
+          fields,
+          epoch
+        );
         return true;
       }
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
+      const nextMessages: Message[] = [
+        ...withoutLoading,
         ...(index === 0
           ? [
               {
@@ -596,45 +829,61 @@ export function ChatPage() {
             ]
           : []),
         { id: uid(), role: "survey", question: data.question, options: data.options },
-      ]);
-      setStage("survey");
-      setSurveyRetry(null);
+      ];
+      publishMessages(epoch, threadId, nextMessages, "survey", fields);
+      if (epoch === flowEpochRef.current) setSurveyRetry(null);
       return true;
     } catch (error) {
-      setSurveyRetry(request);
-      setSurveyError(errorMessage(error));
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: "I couldn’t prepare the survey. Check the message below and retry when you’re ready." },
-      ]);
-      setStage("chatting");
+      const failure: Message[] = [
+        ...withLoading.filter((message) => message.id !== loadingId),
+        {
+          id: uid(),
+          role: "assistant",
+          text: "I couldn’t prepare the survey. Check the message below and retry when you’re ready.",
+        },
+      ];
+      publishMessages(epoch, threadId, failure, "chatting", fields);
+      if (epoch === flowEpochRef.current) {
+        setSurveyRetry(request);
+        setSurveyError(errorMessage(error));
+      }
       return false;
     }
   }
 
   function retrySurvey() {
-    if (!surveyRetry || stage === "thinking") return;
+    if (!surveyRetry || stage === "thinking" || actionLockRef.current) return;
+    actionLockRef.current = true;
+    const request = surveyRetry;
     void askSurveyQuestion(
-      surveyRetry.subject,
-      surveyRetry.revisionText,
-      surveyRetry.answers,
-      surveyRetry.index
+      request.subject,
+      request.revisionText,
+      request.answers,
+      request.index
     ).then((succeeded) => {
       // Preserve edits made after failure; only clear the exact submitted prompt
       // once its retry succeeds.
-      const submittedText = surveyRetry.revisionText || surveyRetry.subject;
+      const submittedText = request.revisionText || request.subject;
       if (succeeded && composer.trim() === submittedText.trim()) setComposer("");
+    }).finally(() => {
+      actionLockRef.current = false;
     });
   }
 
-  async function prepareOptimizedPrompt(request: OptimizeRequest) {
+  async function prepareOptimizedPrompt(
+    request: OptimizeRequest,
+    baseMessages: Message[] = messages,
+    threadId: string | null = activeId,
+    fields?: { idea?: string; revision?: string },
+    epoch: number = flowEpochRef.current
+  ) {
     const loadingId = uid();
-    setOptimizationError("");
-    setMessages((prev) => [
-      ...prev,
+    const withLoading: Message[] = [
+      ...baseMessages,
       { id: loadingId, role: "assistant", text: "Writing your optimized prompt…" },
-    ]);
-    setStage("thinking");
+    ];
+    if (epoch === flowEpochRef.current) setOptimizationError("");
+    publishMessages(epoch, threadId, withLoading, "thinking", fields);
     try {
       const response = await fetch("/api/prompts/optimize", {
         method: "POST",
@@ -643,27 +892,42 @@ export function ChatPage() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not optimize the prompt.");
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode." },
-        { id: uid(), role: "prompt", text: data.prompt },
-      ]);
-      setOptimizationRetry(null);
-      setStage("prompt");
+      publishMessages(
+        epoch,
+        threadId,
+        [
+          ...withLoading.filter((message) => message.id !== loadingId),
+          { id: uid(), role: "assistant", text: "Here’s the prompt I’ll send. You approve it — you don’t edit it in chat mode." },
+          { id: uid(), role: "prompt", text: data.prompt },
+        ],
+        "prompt",
+        fields
+      );
+      if (epoch === flowEpochRef.current) setOptimizationRetry(null);
     } catch (error) {
-      setOptimizationRetry(request);
-      setOptimizationError(errorMessage(error));
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== loadingId),
-        { id: uid(), role: "assistant", text: "I couldn’t write the optimized prompt. Retry from below when you’re ready." },
-      ]);
-      setStage("chatting");
+      publishMessages(
+        epoch,
+        threadId,
+        [
+          ...withLoading.filter((message) => message.id !== loadingId),
+          { id: uid(), role: "assistant", text: "I couldn’t write the optimized prompt. Retry from below when you’re ready." },
+        ],
+        "chatting",
+        fields
+      );
+      if (epoch === flowEpochRef.current) {
+        setOptimizationRetry(request);
+        setOptimizationError(errorMessage(error));
+      }
     }
   }
 
   function retryOptimization() {
-    if (!optimizationRetry || stage === "thinking") return;
-    void prepareOptimizedPrompt(optimizationRetry);
+    if (!optimizationRetry || stage === "thinking" || actionLockRef.current) return;
+    actionLockRef.current = true;
+    void prepareOptimizedPrompt(optimizationRetry).finally(() => {
+      actionLockRef.current = false;
+    });
   }
 
   function applyMessagePath(nextMessages: Message[]) {
@@ -678,7 +942,7 @@ export function ChatPage() {
   }
 
   function changeSurveyBranch(messageId: string, direction: -1 | 1) {
-    if (stage === "thinking" || stage === "generating") return;
+    if (actionLockRef.current || stage === "thinking" || stage === "generating") return;
     const next = stepSurveyBranch(messages, messageId, direction);
     if (!next) return;
     skipNextAutoScrollRef.current = true;
@@ -690,6 +954,7 @@ export function ChatPage() {
     // final question, replace the survey loop with a prompt awaiting approval.
     // Picking a different option on an answered survey forks the path and keeps
     // the previous continuation in branch storage on that survey message.
+    if (actionLockRef.current) return;
     const survey = messages.find((m) => m.id === messageId && m.role === "survey");
     if (!survey || survey.role !== "survey" || stage === "thinking" || stage === "generating") {
       return;
@@ -703,56 +968,83 @@ export function ChatPage() {
       if (!forked) return;
       const switched = forked.find((m) => m.id === messageId && m.role === "survey");
       if (switched?.role === "survey" && switched.answered === answer) {
+        skipNextAutoScrollRef.current = true;
         applyMessagePath(forked);
         return;
       }
       workingMessages = forked;
-      applyMessagePath(workingMessages);
     } else if (stage !== "survey") {
       return;
     }
 
-    const activeSurvey = workingMessages.find((m) => m.id === messageId && m.role === "survey");
-    if (!activeSurvey || activeSurvey.role !== "survey") return;
+    actionLockRef.current = true;
+    const epoch = flowEpochRef.current;
+    try {
+      const activeSurvey = workingMessages.find((m) => m.id === messageId && m.role === "survey");
+      if (!activeSurvey || activeSurvey.role !== "survey") return;
 
-    const pathContext = deriveWorkflowFromMessages(workingMessages, orientation);
-    const answersBefore = surveyAnswersFromMessages(workingMessages);
-    const answers = [...answersBefore, { question: activeSurvey.question, answer }];
+      const pathContext = deriveWorkflowFromMessages(workingMessages, orientation);
+      const answersBefore = surveyAnswersFromMessages(workingMessages);
+      const answers = [...answersBefore, { question: activeSurvey.question, answer }];
 
-    workingMessages = workingMessages.map((m) =>
-      m.id === messageId && m.role === "survey" ? { ...m, answered: answer } : m
-    );
-    workingMessages = [...workingMessages, { id: uid(), role: "user", text: answer }];
-    setCustomAnswer("");
-    setMessages(workingMessages);
-
-    const maxQuestions = pathContext.revision.trim() ? 2 : surveyLength;
-    const nextIndex = answers.length;
-    if (nextIndex < maxQuestions) {
-      if (
-        await askSurveyQuestion(
-          pathContext.idea,
-          pathContext.revision,
-          answers,
-          nextIndex
-        )
-      ) {
-        setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
+      workingMessages = workingMessages.map((m) =>
+        m.id === messageId && m.role === "survey" ? { ...m, answered: answer } : m
+      );
+      workingMessages = [...workingMessages, { id: uid(), role: "user", text: answer }];
+      // Commit the fork before the network call so a failed follow-up still has
+      // a real active branch. Leaving the index past the end of branches drops
+      // the new tail the next time that survey is restored.
+      const forkedSurvey = workingMessages.find((m) => m.id === messageId && m.role === "survey");
+      if (forkedSurvey?.role === "survey" && forkedSurvey.branches?.length) {
+        workingMessages = commitSurveyForkBranch(workingMessages, messageId, answer);
       }
-      return;
+      const fields = { idea: pathContext.idea, revision: pathContext.revision };
+      publishMessages(epoch, activeId, workingMessages, undefined, fields);
+
+      const maxQuestions = pathContext.revision.trim() ? 2 : surveyLength;
+      const nextIndex = answers.length;
+      if (nextIndex < maxQuestions) {
+        if (
+          await askSurveyQuestion(
+            pathContext.idea,
+            pathContext.revision,
+            answers,
+            nextIndex,
+            workingMessages,
+            activeId,
+            fields,
+            epoch
+          )
+        ) {
+          if (epoch !== flowEpochRef.current) return;
+          setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
+        }
+        return;
+      }
+      if (!isOrientation(orientation)) {
+        if (epoch === flowEpochRef.current) {
+          setOptimizationError("Choose an image orientation before optimizing the prompt.");
+          setStage("orientation");
+        }
+        return;
+      }
+      await prepareOptimizedPrompt(
+        {
+          idea: pathContext.idea,
+          orientation,
+          answers,
+          revision: pathContext.revision,
+        },
+        workingMessages,
+        activeId,
+        fields,
+        epoch
+      );
+      if (epoch !== flowEpochRef.current) return;
+      setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
+    } finally {
+      actionLockRef.current = false;
     }
-    if (!isOrientation(orientation)) {
-      setOptimizationError("Choose an image orientation before optimizing the prompt.");
-      setStage("orientation");
-      return;
-    }
-    await prepareOptimizedPrompt({
-      idea: pathContext.idea,
-      orientation,
-      answers,
-      revision: pathContext.revision,
-    });
-    setMessages((prev) => commitSurveyForkBranch(prev, messageId, answer));
   }
 
   async function generateImagesForPrompt(
@@ -763,6 +1055,7 @@ export function ChatPage() {
     // Shared path for first approval, failed-model retry, and same-prompt
     // regeneration so chat mode can append new image groups without rewriting
     // the approved prompt text.
+    if (actionLockRef.current) return;
     const prompt = messages.find((m) => m.id === id && m.role === "prompt");
     if (!prompt || prompt.role !== "prompt") return;
     if (modelIds.length < 1) {
@@ -770,14 +1063,15 @@ export function ChatPage() {
       setShowModels(true);
       return;
     }
+    actionLockRef.current = true;
+    const epoch = flowEpochRef.current;
+    const threadId = activeId;
     setComposerError("");
     const previousStage = stage;
-    if (mode === "approve") {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: true } : m))
-      );
-    }
-    setStage("generating");
+    const approvedMessages = messages.map((m) =>
+      mode === "approve" && m.id === id && m.role === "prompt" ? { ...m, approved: true } : m
+    );
+    publishMessages(epoch, threadId, approvedMessages, "generating");
     try {
       const response = await fetch("/api/images/generate", {
         method: "POST",
@@ -787,15 +1081,15 @@ export function ChatPage() {
           orientation,
           modelIds,
           source: "chat",
-          sourceId: activeId,
+          sourceId: threadId,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Image generation failed.");
       const failedModelIds = (data.errors ?? []).map((item: { modelId: string }) => item.modelId);
       const keepApproved = mode === "regenerate" || failedModelIds.length === 0;
-      setMessages((prev) => [
-        ...prev.map((m) =>
+      const nextMessages: Message[] = [
+        ...approvedMessages.map((m) =>
           m.id === id && m.role === "prompt" ? { ...m, approved: keepApproved } : m
         ),
         ...(data.images?.length
@@ -821,23 +1115,29 @@ export function ChatPage() {
               ? "New images are above. Change Models and use Generate again for more, or describe a revision below."
               : "Want a revision? Tell me what to change — I may ask one or two more survey questions, then I’ll write a new prompt for you to approve. You can also change Models and use Generate again on the prompt for more images with the same text.",
         },
-      ]);
-      setGenerationRetry(
-        failedModelIds.length ? { promptId: id, modelIds: failedModelIds } : null
-      );
-      setStage("results");
-    } catch (error) {
-      if (mode === "approve") {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === id && m.role === "prompt" ? { ...m, approved: false } : m))
+      ];
+      publishMessages(epoch, threadId, nextMessages, "results");
+      if (epoch === flowEpochRef.current) {
+        setGenerationRetry(
+          failedModelIds.length ? { promptId: id, modelIds: failedModelIds } : null
         );
       }
-      setMessages((prev) => [
-        ...prev,
-        { id: uid(), role: "assistant", alert: true, text: `Image generation failed: ${errorMessage(error)}` },
-      ]);
-      setGenerationRetry({ promptId: id, modelIds });
-      setStage(previousStage === "results" || mode === "regenerate" ? "results" : "prompt");
+    } catch (error) {
+      const reverted = approvedMessages.map((m) =>
+        mode === "approve" && m.id === id && m.role === "prompt" ? { ...m, approved: false } : m
+      );
+      publishMessages(
+        epoch,
+        threadId,
+        [
+          ...reverted,
+          { id: uid(), role: "assistant", alert: true, text: `Image generation failed: ${errorMessage(error)}` },
+        ],
+        previousStage === "results" || mode === "regenerate" ? "results" : "prompt"
+      );
+      if (epoch === flowEpochRef.current) setGenerationRetry({ promptId: id, modelIds });
+    } finally {
+      actionLockRef.current = false;
     }
   }
 
@@ -979,8 +1279,6 @@ export function ChatPage() {
                   message={m}
                   userBranchSurvey={userBranchSurvey}
                   aspect={aspect}
-                customAnswer={customAnswer}
-                setCustomAnswer={setCustomAnswer}
                 onAnswer={answerSurvey}
                 onChangeBranch={changeSurveyBranch}
                 onApprove={approvePrompt}
@@ -1371,8 +1669,6 @@ function MessageBubble({
   message,
   userBranchSurvey,
   aspect,
-  customAnswer,
-  setCustomAnswer,
   onAnswer,
   onChangeBranch,
   onApprove,
@@ -1390,8 +1686,6 @@ function MessageBubble({
   userBranchSurvey?: Extract<Message, { role: "survey" }>;
   stage: Stage;
   aspect: string;
-  customAnswer: string;
-  setCustomAnswer: (s: string) => void;
   onAnswer: (id: string, answer: string) => void;
   onChangeBranch: (id: string, direction: -1 | 1) => void;
   onApprove: (id: string) => void;
@@ -1404,6 +1698,9 @@ function MessageBubble({
   canRegenerate: boolean;
   generationFailed: boolean;
 }) {
+  // Each survey keeps its own draft. A single shared value made every visible
+  // survey input show and submit the same text.
+  const [customAnswer, setCustomAnswer] = useState("");
   if (message.role === "user") {
     const branchNav = userBranchSurvey ? forkNavigation(userBranchSurvey) : null;
     const forkLocked = workflowBusy || generating;
@@ -1487,7 +1784,8 @@ function MessageBubble({
             onSubmit={(e) => {
               e.preventDefault();
               const value = customAnswer.trim();
-              if (!value || (message.answered === value)) return;
+              if (!value || message.answered === value) return;
+              setCustomAnswer("");
               onAnswer(message.id, value);
             }}
           >

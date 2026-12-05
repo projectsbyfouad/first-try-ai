@@ -13,7 +13,7 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
@@ -40,6 +40,10 @@ export function IdeasPage() {
   const [editDesc, setEditDesc] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  // False when the gallery request stopped early, so unchecking cannot delete
+  // memberships for images that were never shown in the picker.
+  const [imagesComplete, setImagesComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -57,31 +61,59 @@ export function IdeasPage() {
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Could not load collections"))))
       .then((data) => {
         if (cancelled || !Array.isArray(data.collections)) return;
-        setCollections(data.collections);
-        if (data.collections.length > 0) {
-          setActiveId((prev) => prev || data.collections[0].id);
-        }
+        setCollections((prev) => {
+          if (prev.length === 0) return data.collections;
+          const byId = new Map(data.collections.map((collection: Collection) => [collection.id, collection]));
+          for (const collection of prev) byId.set(collection.id, collection);
+          return [...byId.values()];
+        });
+        setActiveId((prev) => prev || data.collections[0]?.id || "");
       })
       .catch((err) => {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Could not load collections");
         }
       });
-    fetch("/api/images?limit=100&offset=0")
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Could not load images"))))
-      .then((data) => {
-        if (cancelled || !Array.isArray(data.images)) return;
-        setAllImages(
-          data.images.map((image: GalleryImage) => ({
-            ...image,
-            prompt: image.prompt ?? "",
-            generatedAt: new Date(image.generatedAt),
-          }))
-        );
-      })
-      .catch(() => {
-        // Non-fatal on initial load; picker will retry when opened.
-      });
+    // The list endpoint caps each response at 50. Walk the cursor until a short
+    // page so the picker can show every generated image, not only the newest 50.
+    void (async () => {
+      const images: GalleryImage[] = [];
+      let before: string | null = null;
+      let beforeId: string | null = null;
+      try {
+        for (;;) {
+          const params = new URLSearchParams({ limit: "50" });
+          if (before && beforeId) {
+            params.set("before", before);
+            params.set("beforeId", beforeId);
+          }
+          const res = await fetch(`/api/images?${params}`);
+          if (!res.ok) throw new Error("Could not load images");
+          const data = await res.json();
+          if (cancelled || !Array.isArray(data.images)) return;
+          const page = data.images as Array<GalleryImage & { generatedAt: string }>;
+          images.push(
+            ...page.map((image) => ({
+              ...image,
+              prompt: image.prompt ?? "",
+              generatedAt: new Date(image.generatedAt),
+            }))
+          );
+          if (page.length < 50) break;
+          const oldest = page[page.length - 1];
+          if (!oldest?.id || String(oldest.generatedAt) === before) break;
+          before = String(oldest.generatedAt);
+          beforeId = oldest.id;
+        }
+        if (cancelled) return;
+        setAllImages(images);
+        setImagesComplete(true);
+      } catch {
+        if (cancelled) return;
+        if (images.length) setAllImages(images);
+        setImagesComplete(false);
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -152,8 +184,9 @@ export function IdeasPage() {
     // Persist title and description changes for the active collection without
     // regenerating its prompts.
     const title = editTitle.trim();
-    if (!active || !title || busy) return;
+    if (!active || !title || busyRef.current) return;
     const description = editDesc.trim();
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -173,14 +206,16 @@ export function IdeasPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update collection");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function deleteActiveCollection() {
     // Remove the active collection and select the next available one.
-    if (!active || busy) return;
+    if (!active || busyRef.current) return;
     const targetId = active.id;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -191,15 +226,18 @@ export function IdeasPage() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || "Could not delete collection");
       }
+      let nextActiveId = "";
       setCollections((prev) => {
         const remaining = prev.filter((c) => c.id !== targetId);
-        setActiveId(remaining[0]?.id ?? "");
+        nextActiveId = remaining[0]?.id ?? "";
         return remaining;
       });
+      setActiveId(nextActiveId);
       setConfirmDelete(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete collection");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -208,8 +246,9 @@ export function IdeasPage() {
     // Generate the initial 20 prompts from the LLM before adding the collection
     // so failed requests keep the modal open with the user's input intact.
     const title = newTitle.trim();
-    if (!title || busy) return;
+    if (!title || busyRef.current) return;
     const description = newDesc.trim();
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -239,6 +278,7 @@ export function IdeasPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not generate ideas");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -246,7 +286,8 @@ export function IdeasPage() {
   async function regenerate() {
     // Pass the current prompts as exclusions so the LLM returns a fresh set
     // rather than repeating the collection's existing suggestions.
-    if (!active || busy) return;
+    if (!active || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -266,6 +307,7 @@ export function IdeasPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not regenerate ideas");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -282,15 +324,23 @@ export function IdeasPage() {
   async function applyPicker() {
     // Apply selected images to the current collection and any optional targets
     // in one state update, avoiding duplicate IDs in each collection.
-    if (!active || picked.size === 0) return;
+    if (!active || busyRef.current) return;
+    if (picked.size === 0 && (!imagesComplete || active.imageIds.length === 0)) return;
     const ids = [...picked];
-    const targets = new Set([active.id, ...alsoTo]);
+    const syncing = imagesComplete;
+    busyRef.current = true;
     setError(null);
     try {
       const response = await fetch("/api/collections/images", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ collectionIds: [...targets], imageIds: ids }),
+        body: JSON.stringify({
+          collectionIds: [...alsoTo],
+          imageIds: ids,
+          // Only replace membership once every gallery image was loaded.
+          // Otherwise an unchecked id might be an image we never displayed.
+          ...(syncing ? { syncCollectionId: active.id } : { collectionIds: [active.id, ...alsoTo] }),
+        }),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -298,7 +348,8 @@ export function IdeasPage() {
       }
       setCollections((prev) =>
         prev.map((c) => {
-          if (!targets.has(c.id)) return c;
+          if (c.id === active.id && syncing) return { ...c, imageIds: ids };
+          if (c.id !== active.id && !alsoTo.has(c.id)) return c;
           const merged = [...c.imageIds];
           for (const id of ids) if (!merged.includes(id)) merged.push(id);
           return { ...c, imageIds: merged };
@@ -310,6 +361,8 @@ export function IdeasPage() {
       setTab("images");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save collection images");
+    } finally {
+      busyRef.current = false;
     }
   }
 
@@ -706,10 +759,10 @@ export function IdeasPage() {
             </div>
             <button
               onClick={applyPicker}
-              disabled={picked.size === 0}
+              disabled={picked.size === 0 && (!imagesComplete || active.imageIds.length === 0)}
               className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
             >
-              Add to {active.title}
+              {imagesComplete ? "Save to" : "Add to"} {active.title}
               {alsoTo.size ? ` + ${alsoTo.size} more` : ""}
             </button>
           </div>

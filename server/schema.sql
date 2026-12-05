@@ -13,8 +13,10 @@ CREATE TABLE IF NOT EXISTS images (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Gallery requests sort newest-first, so this index supports that access path.
+-- Gallery requests sort newest-first. The id tiebreaker keeps keyset pages
+-- stable when two images share a timestamp and when earlier rows are deleted.
 CREATE INDEX IF NOT EXISTS images_created_at_idx ON images (created_at DESC);
+CREATE INDEX IF NOT EXISTS images_created_at_id_idx ON images (created_at DESC, id DESC);
 
 -- A thread stores its complete resumable workflow as JSON plus the fields used
 -- for list display and autosave. Images reference the thread through source_id.

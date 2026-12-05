@@ -3,7 +3,7 @@
  * previous chat threads as main page content (tabbed by Active vs Archived),
  * replacing the previous slide-over drawer on ChatPage.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { IconArchive, IconArchiveOff, IconMessage, IconPlus, IconTrash } from "@tabler/icons-react";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
@@ -39,6 +39,11 @@ export function ThreadsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
   const [deletingThread, setDeletingThread] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  // Latest archive intent and a per-thread queue. Rapid clicks send the final
+  // value in order instead of letting an older response win.
+  const archiveDesiredRef = useRef(new Map<string, boolean>());
+  const archiveQueueRef = useRef(new Map<string, Promise<void>>());
+  const deleteLockRef = useRef(false);
 
   // Load all threads (both active and archived) from the server.
   const loadThreads = useCallback(async () => {
@@ -61,8 +66,18 @@ export function ThreadsPage() {
   }, [loadThreads]);
 
   // Toggle a thread's archived status and notify the global sidebar to refresh.
-  async function toggleArchive(id: string, archived: boolean) {
+  function toggleArchive(id: string, archived: boolean) {
+    archiveDesiredRef.current.set(id, archived);
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived } : t)));
+    const previous = archiveQueueRef.current.get(id) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(() => sendArchive(id));
+    archiveQueueRef.current.set(id, run);
+  }
+
+  async function sendArchive(id: string) {
+    const archived = archiveDesiredRef.current.get(id);
+    if (archived === undefined) return;
+    archiveDesiredRef.current.delete(id);
     try {
       const response = await fetch(`/api/chats/${id}`, {
         method: "PATCH",
@@ -73,9 +88,13 @@ export function ThreadsPage() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || "Could not update thread.");
       }
+      if (archiveDesiredRef.current.has(id)) {
+        await sendArchive(id);
+        return;
+      }
       window.dispatchEvent(new Event("chats-updated"));
     } catch (err) {
-      // Revert optimistic update on failure.
+      if (archiveDesiredRef.current.has(id)) return;
       setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived: !archived } : t)));
       setError(err instanceof Error ? err.message : "Could not update thread.");
     }
@@ -83,6 +102,8 @@ export function ThreadsPage() {
 
   // Delete a thread with the user's explicit image-retention choice.
   async function deleteThread(id: string, deleteImages: boolean) {
+    if (deleteLockRef.current) return;
+    deleteLockRef.current = true;
     setDeletingThread(true);
     setDeleteError("");
     try {
@@ -97,6 +118,7 @@ export function ThreadsPage() {
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Could not delete this chat.");
     } finally {
+      deleteLockRef.current = false;
       setDeletingThread(false);
     }
   }
@@ -219,7 +241,8 @@ export function ThreadsPage() {
       {deleteTarget && (
         <ConfirmDeleteModal
           title={`Delete “${deleteTarget.title}”?`}
-          description="This removes the thread and its messages."
+          description="This removes the thread and its messages. Generated images stay in the gallery."
+          pending={deletingThread}
           error={deleteError}
           onCancel={() => {
             if (deletingThread) return;

@@ -10,7 +10,7 @@ import {
   IconWand,
   IconX,
 } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { downloadImage } from "../catalog/downloadImage";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
@@ -49,6 +49,18 @@ function modelLabel(id: string) {
   return MODELS.find((m) => m.id === id)?.name ?? id;
 }
 
+function mergeExpertBatches(current: Batch[], incoming: Batch[]) {
+  // Incoming is the server list. Current wins when it is newer so a generation
+  // that completed during the initial fetch is not replaced by the older list.
+  const byId = new Map<string, Batch>();
+  for (const batch of incoming) byId.set(batch.id, batch);
+  for (const batch of current) {
+    const loaded = byId.get(batch.id);
+    if (!loaded || batch.lastGeneratedAt >= loaded.lastGeneratedAt) byId.set(batch.id, batch);
+  }
+  return [...byId.values()];
+}
+
 function formatStamp(value?: string | number) {
   const date = value ? new Date(value) : new Date();
   return date.toLocaleString(undefined, {
@@ -77,6 +89,9 @@ export function ExpertPage() {
   /** Tracks the generated image ID awaiting UI delete confirmation. */
   const [pendingDeleteImageId, setPendingDeleteImageId] = useState<string | null>(null);
   const [imageDeleteError, setImageDeleteError] = useState("");
+  // Set synchronously so a second click cannot start another provider run
+  // before React re-renders the disabled button.
+  const operationLockRef = useRef(false);
 
   useEffect(() => {
     if (!lightboxUrl) return;
@@ -96,15 +111,16 @@ export function ExpertPage() {
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed to load batches"))))
       .then((data) => {
         if (cancelled || !Array.isArray(data.batches)) return;
-        setBatches(
-          data.batches.map((b: Batch) => ({
-            ...b,
-            images: (b.images ?? []).map((img) => ({
-              ...img,
-              generatedAt: formatStamp(img.generatedAt),
-            })),
-          }))
-        );
+        const loaded: Batch[] = data.batches.map((b: Batch) => ({
+          ...b,
+          images: (b.images ?? []).map((img) => ({
+            ...img,
+            generatedAt: formatStamp(img.generatedAt),
+          })),
+        }));
+        // Keep a batch created while this request was in flight. A stale list
+        // response must not wipe images that just finished generating.
+        setBatches((current) => mergeExpertBatches(current, loaded));
       })
       .catch(() => {
         // Ignore initial load errors so the user can still compose new prompts.
@@ -144,7 +160,8 @@ export function ExpertPage() {
     // Call the server prompt-optimization endpoint so expert mode uses the real
     // text model rather than a static placeholder suffix. Keep the result
     // separate until the user explicitly applies or rejects it.
-    if (!raw) return;
+    if (!raw || operationLockRef.current) return;
+    operationLockRef.current = true;
     setOptimizing(true);
     setOperationError("");
     setRetryRequest(null);
@@ -154,7 +171,7 @@ export function ExpertPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idea: raw,
-          orientation: "landscape",
+          orientation,
           answers: [],
         }),
       });
@@ -171,6 +188,7 @@ export function ExpertPage() {
       setRetryRequest({ kind: "optimize", prompt: raw });
     } finally {
       // Always release the pending state even when the optimization request fails.
+      operationLockRef.current = false;
       setOptimizing(false);
     }
   }
@@ -181,16 +199,17 @@ export function ExpertPage() {
     // Leave the composer untouched: the created batch also displays a labeled
     // copy of this submitted prompt as part of its own history.
     const text = (fromPrompt ?? prompt).trim();
-    if (!text || selected.length === 0) return;
+    if (!text || selected.length === 0 || operationLockRef.current) return;
     const matchId =
       existingBatchId ??
       batches.find((b) => b.prompt.trim() === text)?.id;
 
+    operationLockRef.current = true;
     setOperationError("");
     setRetryRequest(null);
     setBusyId(matchId ?? "new");
+    let batchId = matchId;
     try {
-      let batchId = matchId;
       if (!batchId) {
         const batchRes = await fetch("/api/expert/batches", {
           method: "POST",
@@ -200,6 +219,15 @@ export function ExpertPage() {
         const batchData = await batchRes.json();
         if (!batchRes.ok) throw new Error(batchData.error || "Could not create batch.");
         batchId = batchData.id;
+        const createdId = batchId;
+        if (createdId) {
+          setBatches((prev) =>
+            prev.some((batch) => batch.id === createdId)
+              ? prev
+              : [{ id: createdId, prompt: text, lastGeneratedAt: Date.now(), images: [] }, ...prev]
+          );
+          setBusyId(createdId);
+        }
       }
 
       const response = await fetch("/api/images/generate", {
@@ -258,12 +286,15 @@ export function ExpertPage() {
             .map((e: { modelId: string; error: string }) => `${e.modelId}: ${e.error}`)
             .join("; ")}`
         );
-        setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+        setRetryRequest({ kind: "generate", prompt: text, batchId });
       }
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : "Image generation failed.");
-      setRetryRequest({ kind: "generate", prompt: text, batchId: matchId });
+      // Retry the batch that was created for this run. Using the pre-create
+      // match id started a second batch whenever the first attempt failed.
+      setRetryRequest({ kind: "generate", prompt: text, batchId });
     } finally {
+      operationLockRef.current = false;
       setBusyId(null);
     }
   }

@@ -1,5 +1,5 @@
 import { IconChevronDown, IconLoader2, IconTrash } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { deleteGalleryImages } from "../catalog/deleteImages";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { ImageDetailModal } from "../components/ImageDetailModal";
@@ -23,32 +23,51 @@ export function GalleryPage() {
   /** Tracks the single image ID awaiting UI delete confirmation from the detail modal. */
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [bulkConfirm, setBulkConfirm] = useState(false);
+  // The cursor is the oldest row returned by the server, not the oldest row
+  // still on screen. Deleting a loaded image must not move it, or the next
+  // page skips or repeats rows that shifted into the offset gap.
+  const cursorRef = useRef<{ generatedAt: string; id: string } | null>(null);
+  const loadLockRef = useRef(false);
 
-  async function loadImages(offset: number) {
-    // Offset zero replaces the gallery after a refresh; later offsets append
-    // results while normalizing nullable prompts and timestamp strings.
+  async function loadImages(reset: boolean) {
+    if (loadLockRef.current) return;
+    loadLockRef.current = true;
     setLoading(true);
     setError("");
+    const cursor = reset ? null : cursorRef.current;
     try {
-      const response = await fetch(`/api/images?limit=${PAGE_SIZE}&offset=${offset}`);
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+      if (cursor) {
+        params.set("before", cursor.generatedAt);
+        params.set("beforeId", cursor.id);
+      }
+      const response = await fetch(`/api/images?${params}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load the gallery.");
-      const loaded: GalleryImage[] = data.images.map((image: GalleryImage) => ({
+      const rows = Array.isArray(data.images) ? data.images : [];
+      const loaded: GalleryImage[] = rows.map((image: GalleryImage & { generatedAt: string | Date }) => ({
         ...image,
         prompt: image.prompt ?? "",
         generatedAt: new Date(image.generatedAt),
       }));
-      setImages((prev) => (offset === 0 ? loaded : [...prev, ...loaded]));
+      const oldest = rows[rows.length - 1] as { id?: string; generatedAt?: string } | undefined;
+      if (oldest?.id && oldest.generatedAt) {
+        cursorRef.current = { id: oldest.id, generatedAt: String(oldest.generatedAt) };
+      } else if (reset) {
+        cursorRef.current = null;
+      }
+      setImages((prev) => (reset ? loaded : [...prev, ...loaded]));
       setTotal(data.total);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the gallery.");
     } finally {
+      loadLockRef.current = false;
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    void loadImages(0);
+    void loadImages(true);
   }, []);
 
   const active = images.find((img) => img.id === activeId) ?? null;
@@ -189,7 +208,7 @@ export function GalleryPage() {
         {hasMore && (
           <div className="flex justify-center pb-10 pt-2">
             <button
-              onClick={() => void loadImages(images.length)}
+              onClick={() => void loadImages(false)}
               disabled={loading}
               aria-busy={loading}
               className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-paper hover:bg-ink/90 disabled:opacity-60"

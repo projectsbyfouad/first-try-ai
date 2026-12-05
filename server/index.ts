@@ -34,6 +34,18 @@ function isOrientation(value: unknown): value is "square" | "landscape" | "portr
   return value === "square" || value === "landscape" || value === "portrait";
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Gallery files are stored as /files/images/<uuid>.<ext>. Match that path so
+// chat transcripts can drop deleted images even when a message predates imageIds.
+function imageIdFromStoredUrl(url: unknown): string | null {
+  if (typeof url !== "string") return null;
+  const match = url.match(
+    /\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.[a-z0-9]+)?(?:[/?#]|$)/i
+  );
+  return match ? match[1] : null;
+}
+
 const SESSION_COOKIE = "first_try_session";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
@@ -407,19 +419,46 @@ app.put("/api/collections/:id/prompts", async (req, res) => {
 
 app.post("/api/collections/images", async (req, res) => {
   // Link selected gallery images to one or more collections idempotently.
-  const { collectionIds, imageIds } = req.body ?? {};
+  // syncCollectionId makes that collection's membership exactly imageIds, so
+  // unchecking an image in the picker removes it instead of being ignored.
+  const { collectionIds, imageIds, syncCollectionId } = req.body ?? {};
   if (
     !Array.isArray(collectionIds) ||
     !Array.isArray(imageIds) ||
-    collectionIds.some((id) => typeof id !== "string") ||
-    imageIds.some((id) => typeof id !== "string")
+    collectionIds.some((id) => typeof id !== "string" || !UUID_PATTERN.test(id)) ||
+    imageIds.some((id) => typeof id !== "string" || !UUID_PATTERN.test(id))
   ) {
-    return res.status(400).json({ error: "collectionIds and imageIds must be string arrays" });
+    return res.status(400).json({ error: "collectionIds and imageIds must be uuid arrays" });
+  }
+  const syncId =
+    syncCollectionId === undefined || syncCollectionId === null ? null : syncCollectionId;
+  if (syncId !== null && (typeof syncId !== "string" || !UUID_PATTERN.test(syncId))) {
+    return res.status(400).json({ error: "syncCollectionId must be a uuid" });
+  }
+  const targets = new Set<string>(collectionIds);
+  if (syncId) targets.add(syncId);
+  if (!targets.size) {
+    return res.status(400).json({ error: "Choose at least one collection" });
   }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (const collectionId of collectionIds) {
+    if (syncId) {
+      const existing = await client.query("SELECT id FROM collections WHERE id = $1", [syncId]);
+      if (!existing.rowCount) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Collection not found" });
+      }
+      // Remove memberships the user unchecked. Images not in the request stay
+      // only when the client is doing an additive add to other collections.
+      await client.query(
+        `DELETE FROM collection_images
+         WHERE collection_id = $1
+           AND NOT (image_id = ANY($2::uuid[]))`,
+        [syncId, imageIds]
+      );
+    }
+    for (const collectionId of targets) {
       for (const imageId of imageIds) {
         await client.query(
           "INSERT INTO collection_images (collection_id, image_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -431,6 +470,10 @@ app.post("/api/collections/images", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     await client.query("ROLLBACK");
+    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+    if (code === "23503") {
+      return res.status(400).json({ error: "One or more images or collections do not exist" });
+    }
     res.status(500).json({ error: err instanceof Error ? err.message : "Could not save collection images" });
   } finally {
     client.release();
@@ -616,17 +659,12 @@ app.get("/api/chats/:id", async (req, res) => {
     // gallery record has been deleted so the thread never renders broken
     // image placeholders.
     const rawMessages = Array.isArray(row.messages) ? row.messages : [];
-    const extractImageId = (url: unknown): string | null => {
-      if (typeof url !== "string") return null;
-      const match = url.match(/\/api\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i);
-      return match ? match[1] : null;
-    };
     const referencedIds = new Set<string>();
     for (const msg of rawMessages) {
       if (msg?.role === "images" && Array.isArray(msg.urls)) {
         msg.urls.forEach((url: unknown, i: number) => {
-          const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? extractImageId(url);
-          if (id && /^[0-9a-f-]{36}$/i.test(id)) referencedIds.add(id);
+          const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? imageIdFromStoredUrl(url);
+          if (id && UUID_PATTERN.test(id)) referencedIds.add(id);
         });
       }
     }
@@ -642,7 +680,7 @@ app.get("/api/chats/:id", async (req, res) => {
       if (msg?.role !== "images" || !Array.isArray(msg.urls)) return [msg];
       const keepIndices: number[] = [];
       msg.urls.forEach((url: unknown, i: number) => {
-        const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? extractImageId(url);
+        const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? imageIdFromStoredUrl(url);
         if (!id || existingIds.has(id)) {
           keepIndices.push(i);
         }
@@ -710,19 +748,36 @@ app.put("/api/chats/:id", async (req, res) => {
 });
 
 app.patch("/api/chats/:id", async (req, res) => {
-  // Update only archive status without requiring the full conversation snapshot.
-  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
-  const { archived } = req.body ?? {};
-  if (typeof archived !== "boolean") {
-    return res.status(400).json({ error: "Invalid archive state" });
+  // Update archive status and/or title without replacing the conversation.
+  // Title updates use this path so a late summary cannot overwrite messages
+  // that a full snapshot save already persisted.
+  if (!UUID_PATTERN.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
+  const { archived, title } = req.body ?? {};
+  const hasArchived = typeof archived === "boolean";
+  const hasTitle = typeof title === "string" && title.trim().length > 0;
+  if (title !== undefined && !hasTitle) {
+    return res.status(400).json({ error: "Invalid chat title" });
+  }
+  if (!hasArchived && !hasTitle) {
+    return res.status(400).json({ error: "Invalid chat update" });
+  }
+  const values: unknown[] = [req.params.id];
+  const sets: string[] = [];
+  if (hasTitle) {
+    values.push(title.trim());
+    sets.push(`title = $${values.length}`);
+  }
+  if (hasArchived) {
+    values.push(archived);
+    sets.push(`archived = $${values.length}`);
   }
   try {
     const { rows } = await pool.query(
-      "UPDATE chat_threads SET archived = $2 WHERE id = $1 RETURNING updated_at",
-      [req.params.id, archived]
+      `UPDATE chat_threads SET ${sets.join(", ")} WHERE id = $1 RETURNING updated_at, title, archived`,
+      values
     );
     if (!rows[0]) return res.status(404).json({ error: "Chat not found" });
-    res.json({ updated: rows[0].updated_at });
+    res.json({ updated: rows[0].updated_at, title: rows[0].title, archived: rows[0].archived });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Could not update this chat" });
   }
@@ -806,19 +861,36 @@ app.delete("/api/images", async (req, res) => {
 });
 
 app.get("/api/images", async (req, res) => {
-  // Gallery pagination uses matching limit/offset and total queries so the UI
-  // can show a stable "load more" affordance.
-  const limit = Math.min(Number(req.query.limit) || 50, 50);
+  // Pages are newest-first. A before/beforeId cursor stays correct after
+  // deletions; offset remains for the first page and older clients. The
+  // timestamp is formatted in SQL so microsecond ordering is not rounded
+  // away by a JavaScript Date on the way back.
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 50);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const before = typeof req.query.before === "string" ? req.query.before : "";
+  const beforeId = typeof req.query.beforeId === "string" ? req.query.beforeId : "";
+  const hasCursor = before.length > 0 || beforeId.length > 0;
+  if (hasCursor) {
+    const beforeDate = new Date(before);
+    if (!before || !UUID_PATTERN.test(beforeId) || Number.isNaN(beforeDate.getTime())) {
+      return res.status(400).json({ error: "Invalid gallery cursor" });
+    }
+  }
+  const listSql = hasCursor
+    ? `SELECT id, relative_path, mime_type, vendor, model, prompt, source,
+              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS generated_at
+       FROM images
+       WHERE (created_at, id) < ($1::timestamptz, $2::uuid)
+       ORDER BY created_at DESC, id DESC
+       LIMIT $3`
+    : `SELECT id, relative_path, mime_type, vendor, model, prompt, source,
+              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS generated_at
+       FROM images
+       ORDER BY created_at DESC, id DESC
+       LIMIT $1 OFFSET $2`;
   try {
     const [{ rows }, countResult] = await Promise.all([
-      pool.query(
-        `SELECT id, relative_path, mime_type, vendor, model, prompt, source, created_at
-         FROM images
-         ORDER BY created_at DESC
-         LIMIT $1 OFFSET $2`,
-        [limit, offset]
-      ),
+      pool.query(listSql, hasCursor ? [before, beforeId, limit] : [limit, offset]),
       pool.query("SELECT count(*)::int AS total FROM images"),
     ]);
     res.json({
@@ -826,7 +898,7 @@ app.get("/api/images", async (req, res) => {
       images: rows.map((row) => ({
         ...row,
         modelId: row.model,
-        generatedAt: row.created_at,
+        generatedAt: row.generated_at,
         url: `/files/${row.relative_path}`,
       })),
     });

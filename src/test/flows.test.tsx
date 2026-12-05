@@ -324,8 +324,14 @@ describe("core page flows", () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const requestUrl = new URL(String(input), "http://localhost");
       const limit = Number(requestUrl.searchParams.get("limit"));
-      const offset = Number(requestUrl.searchParams.get("offset"));
-      return response({ total: allImages.length, images: allImages.slice(offset, offset + limit) });
+      const before = requestUrl.searchParams.get("before");
+      const beforeId = requestUrl.searchParams.get("beforeId");
+      let start = Number(requestUrl.searchParams.get("offset")) || 0;
+      if (before && beforeId) {
+        const index = allImages.findIndex((image) => image.generatedAt === before && image.id === beforeId);
+        start = index >= 0 ? index + 1 : 0;
+      }
+      return response({ total: allImages.length, images: allImages.slice(start, start + limit) });
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<GalleryPage />);

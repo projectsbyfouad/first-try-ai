@@ -36,15 +36,22 @@ export function answeredSurveyCount(messages: Message[]): number {
  * into the active branch slot so autosave captures in-progress forks.
  */
 export function syncActiveBranchContinuation(messages: Message[]): Message[] {
-  return messages.map((message, index) => {
-    if (message.role !== "survey" || !message.branches?.length) return message;
-    const tail = messages.slice(index + 1);
+  // Walk newest-to-oldest so a parent survey stores later surveys that already
+  // have their own active continuations refreshed. A forward copy would freeze
+  // the pre-sync child into the parent tail and drop nested branch updates
+  // the next time that parent branch is restored.
+  const synced = messages.slice();
+  for (let index = synced.length - 1; index >= 0; index -= 1) {
+    const message = synced[index];
+    if (message.role !== "survey" || !message.branches?.length) continue;
+    const tail = synced.slice(index + 1);
     const active = message.activeBranch ?? 0;
     const branches = message.branches.map((branch, branchIndex) =>
       branchIndex === active ? { ...branch, continuation: tail } : branch
     );
-    return { ...message, branches, activeBranch: active };
-  });
+    synced[index] = { ...message, branches, activeBranch: active };
+  }
+  return synced;
 }
 
 /** Branch navigator metadata for a survey bubble when multiple answers exist. */

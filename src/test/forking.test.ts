@@ -68,6 +68,29 @@ describe("chat survey forking", () => {
     });
   });
 
+  it("stores synced child surveys inside an earlier branch tail", () => {
+    const messages: Message[] = [
+      {
+        ...survey("s1", "A", [{ answer: "A", continuation: [] }]),
+        activeBranch: 0,
+      },
+      {
+        ...survey("s2", "B", [{ answer: "B", continuation: [] }]),
+        activeBranch: 0,
+      },
+      { id: "u2", role: "user", text: "B" },
+      { id: "a2", role: "assistant", text: "Latest" },
+    ];
+    const synced = syncActiveBranchContinuation(messages);
+    const parent = synced[0];
+    expect(parent.role).toBe("survey");
+    if (parent.role !== "survey") return;
+    const child = parent.branches?.[0].continuation[0];
+    expect(child?.role).toBe("survey");
+    if (child?.role !== "survey") return;
+    expect(child.branches?.[0].continuation.map((message) => message.id)).toEqual(["u2", "a2"]);
+  });
+
   it("syncs the active branch tail before persistence", () => {
     const messages: Message[] = [
       {

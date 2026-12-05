@@ -34,25 +34,50 @@ export async function saveGeneratedImage(input: {
     : input.mimeType.includes("jpeg")
       ? "jpg"
       : "png";
-  const relativePath = path.join("images", `${id}.${ext}`);
-  await writeFile(path.join(config.volumePath, relativePath), input.buffer);
+  const relativePath = path.join("images", `${id}.${ext}`).replaceAll("\\", "/");
+  const filePath = path.join(config.volumePath, relativePath);
+  await writeFile(filePath, input.buffer);
 
-  await pool.query(
-    `INSERT INTO images (id, relative_path, mime_type, vendor, model, prompt, source, source_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [
-      id,
-      relativePath.replaceAll("\\", "/"),
-      input.mimeType,
-      input.vendor ?? null,
-      input.model ?? null,
-      input.prompt ?? null,
-      input.source ?? null,
-      input.sourceId ?? null,
-    ]
-  );
+  const client = await pool.connect();
+  try {
+    // Hold a share lock on the originating chat for the whole insert. Chat
+    // deletion takes a conflicting lock, so a generation that finishes during
+    // delete either lands in the delete's image set or is rejected because
+    // the thread is already gone — never an image row pointing at a deleted chat.
+    await client.query("BEGIN");
+    if (input.source === "chat" && input.sourceId) {
+      if (!IMAGE_ID_PATTERN.test(input.sourceId)) {
+        throw new Error("Chat no longer exists");
+      }
+      const thread = await client.query("SELECT id FROM chat_threads WHERE id = $1 FOR SHARE", [
+        input.sourceId,
+      ]);
+      if (!thread.rowCount) throw new Error("Chat no longer exists");
+    }
+    await client.query(
+      `INSERT INTO images (id, relative_path, mime_type, vendor, model, prompt, source, source_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        id,
+        relativePath,
+        input.mimeType,
+        input.vendor ?? null,
+        input.model ?? null,
+        input.prompt ?? null,
+        input.source ?? null,
+        input.sourceId ?? null,
+      ]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    await unlink(filePath).catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 
-  return { id, url: `/files/${relativePath.replaceAll("\\", "/")}` };
+  return { id, url: `/files/${relativePath}` };
 }
 
 /**
