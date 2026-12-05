@@ -379,9 +379,9 @@ export function ExpertPage() {
                   disabled={optimizing || optimizedPreview !== null}
                   className="rounded-full border border-line bg-paper/50 px-3 py-2 text-sm outline-none focus:border-indigo disabled:opacity-40"
                 >
-                  <option value="square">1:1</option>
-                  <option value="portrait">2:3</option>
-                  <option value="landscape">3:2</option>
+                  <option value="square">1:1 (Square)</option>
+                  <option value="portrait">2:3 (Portrait)</option>
+                  <option value="landscape">3:2 (Landscape)</option>
                 </select>
                 <button
                   onClick={optimizePrompt}
