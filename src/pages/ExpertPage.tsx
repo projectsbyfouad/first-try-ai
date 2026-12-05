@@ -1,5 +1,6 @@
 import {
   IconCpu,
+  IconDownload,
   IconLoader2,
   IconPlayerPlay,
   IconRefresh,
@@ -11,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
+import { downloadImage } from "../catalog/downloadImage";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
@@ -559,19 +561,30 @@ export function ExpertPage() {
                           </button>
                           <figcaption className="flex items-center justify-between gap-2 px-3 py-2">
                             <div className="text-[12px] font-medium">{modelLabel(img.modelId)}</div>
-                            <button
-                              type="button"
-                              disabled={deletingImageId === img.id}
-                              onClick={() => {
-                                setImageDeleteError("");
-                                setPendingDeleteImageId(img.id);
-                              }}
-                              aria-label="Delete generated image"
-                              title="Delete generated image"
-                              className="inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
-                            >
-                              <IconTrash size={13} stroke={1.75} />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => downloadImage(img.url)}
+                                aria-label="Download generated image"
+                                title="Download generated image"
+                                className="inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 text-ink-muted hover:bg-paper hover:text-ink"
+                              >
+                                <IconDownload size={13} stroke={1.75} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingImageId === img.id}
+                                onClick={() => {
+                                  setImageDeleteError("");
+                                  setPendingDeleteImageId(img.id);
+                                }}
+                                aria-label="Delete generated image"
+                                title="Delete generated image"
+                                className="inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                              >
+                                <IconTrash size={13} stroke={1.75} />
+                              </button>
+                            </div>
                           </figcaption>
                         </figure>
                       )}
@@ -606,21 +619,36 @@ export function ExpertPage() {
               .flatMap((batch) => batch.images)
               .find((img) => img.url === lightboxUrl)?.id;
             const imageId = fromBatch ?? fromUrl;
-            return imageId ? (
-              <button
-                type="button"
-                disabled={deletingImageId === imageId}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setImageDeleteError("");
-                  setPendingDeleteImageId(imageId);
-                }}
-                className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+            return (
+              <div
+                className="absolute left-4 top-4 flex items-center gap-2"
+                onClick={(event) => event.stopPropagation()}
               >
-                <IconTrash size={16} stroke={1.75} />
-                {deletingImageId === imageId ? "Deleting…" : "Delete"}
-              </button>
-            ) : null;
+                <button
+                  type="button"
+                  onClick={() => downloadImage(lightboxUrl)}
+                  aria-label="Download generated image"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-sm text-white backdrop-blur-sm hover:bg-white/25"
+                >
+                  <IconDownload size={16} stroke={1.75} />
+                  Download
+                </button>
+                {imageId && (
+                  <button
+                    type="button"
+                    disabled={deletingImageId === imageId}
+                    onClick={() => {
+                      setImageDeleteError("");
+                      setPendingDeleteImageId(imageId);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+                  >
+                    <IconTrash size={16} stroke={1.75} />
+                    {deletingImageId === imageId ? "Deleting…" : "Delete"}
+                  </button>
+                )}
+              </div>
+            );
           })()}
           <img
             src={lightboxUrl}
