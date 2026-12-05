@@ -4,19 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdeasPage } from "../pages/IdeasPage";
 
 describe("IdeasPage collection management", () => {
+  // API returns newest-first; sidebar should still show topics A–Z.
   const initialCollections = [
-    {
-      id: "col-1",
-      title: "Dinosaurs",
-      description: "Prehistoric scenes",
-      prompts: ["A T-Rex in mist"],
-      imageIds: [],
-    },
     {
       id: "col-2",
       title: "Space",
       description: "Deep cosmos",
       prompts: ["Nebula clouds"],
+      imageIds: [],
+    },
+    {
+      id: "col-1",
+      title: "Dinosaurs",
+      description: "Prehistoric scenes",
+      prompts: ["A T-Rex in mist"],
       imageIds: [],
     },
   ];
@@ -57,6 +58,33 @@ describe("IdeasPage collection management", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("lists topics in A–Z order and opens the first title alphabetically by default", async () => {
+    render(<IdeasPage />);
+
+    expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
+
+    const rows = screen.getAllByText(/\d+ prompts · \d+ images/);
+    expect(rows[0].previousElementSibling?.textContent).toBe("Dinosaurs");
+    expect(rows[1].previousElementSibling?.textContent).toBe("Space");
+  });
+
+  it("remembers the selected topic when the page is opened again", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<IdeasPage />);
+
+    expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Space/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Space" })).toBeInTheDocument();
+    });
+
+    unmount();
+    render(<IdeasPage />);
+
+    expect(await screen.findByRole("heading", { name: "Space" })).toBeInTheDocument();
   });
 
   it("renames an idea page and edits its description", async () => {

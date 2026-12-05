@@ -26,11 +26,43 @@ type Collection = {
   imageIds: string[];
 };
 
+/** Browser key for the last topic the user opened on the Ideas page. */
+const ACTIVE_COLLECTION_STORAGE_KEY = "ideas:activeCollectionId";
+
+function readStoredActiveCollectionId(): string {
+  try {
+    return window.localStorage.getItem(ACTIVE_COLLECTION_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredActiveCollectionId(id: string) {
+  try {
+    if (id) window.localStorage.setItem(ACTIVE_COLLECTION_STORAGE_KEY, id);
+    else window.localStorage.removeItem(ACTIVE_COLLECTION_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota or privacy-mode errors; in-memory selection still works.
+  }
+}
+
+/** Case-insensitive A–Z order for topic titles in the sidebar and pickers. */
+function sortCollectionsByTitle(collections: Collection[]): Collection[] {
+  return [...collections].sort((a, b) =>
+    a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+  );
+}
+
+function pickDefaultActiveId(collections: Collection[], preferredId: string): string {
+  if (preferredId && collections.some((c) => c.id === preferredId)) return preferredId;
+  return sortCollectionsByTitle(collections)[0]?.id ?? "";
+}
+
 export function IdeasPage() {
   // Collection, prompt, and image assignments are local page state; selected
   // image IDs are kept in Sets so repeated toggles stay unique and inexpensive.
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [activeId, setActiveId] = useState<string>("");
+  const [activeId, setActiveId] = useState<string>(() => readStoredActiveCollectionId());
   const [tab, setTab] = useState<"prompts" | "images">("prompts");
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -67,7 +99,9 @@ export function IdeasPage() {
           for (const collection of prev) byId.set(collection.id, collection);
           return [...byId.values()];
         });
-        setActiveId((prev) => prev || data.collections[0]?.id || "");
+        setActiveId((prev) =>
+          pickDefaultActiveId(data.collections as Collection[], prev || readStoredActiveCollectionId())
+        );
       })
       .catch((err) => {
         if (!cancelled) {
@@ -119,7 +153,17 @@ export function IdeasPage() {
     };
   }, []);
 
-  const active = collections.find((c) => c.id === activeId) ?? collections[0];
+  useEffect(() => {
+    writeStoredActiveCollectionId(activeId);
+  }, [activeId]);
+
+  const sortedCollections = useMemo(
+    () => sortCollectionsByTitle(collections),
+    [collections]
+  );
+
+  const active =
+    collections.find((c) => c.id === activeId) ?? sortedCollections[0];
   const activeImages = useMemo(
     () => allImages.filter((img) => active?.imageIds.includes(img.id)),
     [active, allImages]
@@ -229,7 +273,7 @@ export function IdeasPage() {
       let nextActiveId = "";
       setCollections((prev) => {
         const remaining = prev.filter((c) => c.id !== targetId);
-        nextActiveId = remaining[0]?.id ?? "";
+        nextActiveId = pickDefaultActiveId(remaining, activeId === targetId ? "" : activeId);
         return remaining;
       });
       setActiveId(nextActiveId);
@@ -382,7 +426,7 @@ export function IdeasPage() {
           Topics
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-          {collections.map((c) => (
+          {sortedCollections.map((c) => (
             <button
               key={c.id}
               onClick={() => {
@@ -732,7 +776,7 @@ export function IdeasPage() {
               Also add to other collections
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {collections
+              {sortedCollections
                 .filter((c) => c.id !== active.id)
                 .map((c) => {
                   const on = alsoTo.has(c.id);
