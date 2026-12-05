@@ -1,5 +1,6 @@
-import { IconTrash, IconX } from "@tabler/icons-react";
+import { IconDownload, IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect } from "react";
+import { downloadImage } from "../catalog/downloadImage";
 import { formatWhen, modelMeta, type GalleryImage } from "../catalog/gallery";
 
 export function ImageDetailModal({
@@ -61,22 +62,35 @@ export function ImageDetailModal({
             <Field label="Prompt" value={image.prompt} />
             <Field label="Date and time generated" value={formatWhen(image.generatedAt)} />
           </dl>
-          {onDelete && (
-            <div className="border-t border-line px-5 py-4">
+          {/* Footer actions: always allow downloading; show delete only when the caller supports removal. */}
+          <div className="border-t border-line px-5 py-4">
+            <div className="flex gap-2">
               <button
                 type="button"
-                disabled={deleting}
-                onClick={onDelete}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                onClick={() => downloadImage(image.url)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-paper px-4 py-2.5 text-sm font-medium text-ink hover:bg-paper-2"
               >
-                <IconTrash size={16} stroke={1.75} />
-                {deleting ? "Deleting…" : "Delete image"}
+                <IconDownload size={16} stroke={1.75} />
+                Download
               </button>
+              {onDelete && (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={onDelete}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  <IconTrash size={16} stroke={1.75} />
+                  {deleting ? "Deleting…" : "Delete image"}
+                </button>
+              )}
+            </div>
+            {onDelete && (
               <p className="mt-2 text-center text-[11px] text-ink-muted">
                 Permanently removes this image from your gallery.
               </p>
-            </div>
-          )}
+            )}
+          </div>
         </aside>
       </div>
     </div>

@@ -5,6 +5,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconCpu,
+  IconDownload,
   IconLoader2,
   IconPencil,
   IconPlus,
@@ -21,6 +22,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useConfig } from "../config";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
+import { downloadImage } from "../catalog/downloadImage";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 import {
@@ -1145,26 +1147,41 @@ export function ChatPage() {
           </button>
           {(() => {
             const imageId = imageIdFromUrl(lightboxUrl);
-            return imageId ? (
-              <button
-                type="button"
-                disabled={deletingImageId === imageId}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  const match = messages.find(
-                    (message): message is Extract<Message, { role: "images" }> =>
-                      message.role === "images" && message.urls.includes(lightboxUrl)
-                  );
-                  if (!match) return;
-                  const index = match.urls.indexOf(lightboxUrl);
-                  if (index >= 0) requestDeleteChatImage(match.id, index);
-                }}
-                className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+            return (
+              <div
+                className="absolute left-4 top-4 flex items-center gap-2"
+                onClick={(event) => event.stopPropagation()}
               >
-                <IconTrash size={16} stroke={1.75} />
-                {deletingImageId === imageId ? "Deleting…" : "Delete"}
-              </button>
-            ) : null;
+                <button
+                  type="button"
+                  onClick={() => downloadImage(lightboxUrl)}
+                  aria-label="Download generated image"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-sm text-white backdrop-blur-sm hover:bg-white/25"
+                >
+                  <IconDownload size={16} stroke={1.75} />
+                  Download
+                </button>
+                {imageId && (
+                  <button
+                    type="button"
+                    disabled={deletingImageId === imageId}
+                    onClick={() => {
+                      const match = messages.find(
+                        (message): message is Extract<Message, { role: "images" }> =>
+                          message.role === "images" && message.urls.includes(lightboxUrl)
+                      );
+                      if (!match) return;
+                      const index = match.urls.indexOf(lightboxUrl);
+                      if (index >= 0) requestDeleteChatImage(match.id, index);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
+                  >
+                    <IconTrash size={16} stroke={1.75} />
+                    {deletingImageId === imageId ? "Deleting…" : "Delete"}
+                  </button>
+                )}
+              </div>
+            );
           })()}
           <img
             src={lightboxUrl}
@@ -1548,18 +1565,29 @@ function MessageBubble({
             </button>
             <figcaption className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] text-ink-muted">
               <span>{modelDisplayName(message.models[i] ?? message.models[0])}</span>
-              {imageId && (
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  disabled={deleting}
-                  onClick={() => onDeleteImage(message.id, i)}
-                  aria-label="Delete generated image"
-                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                  onClick={() => downloadImage(url)}
+                  aria-label="Download generated image"
+                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-ink-muted hover:bg-paper hover:text-ink"
                 >
-                  <IconTrash size={13} stroke={1.75} />
-                  {deleting ? "Deleting…" : "Delete"}
+                  <IconDownload size={13} stroke={1.75} />
+                  Download
                 </button>
-              )}
+                {imageId && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => onDeleteImage(message.id, i)}
+                    aria-label="Delete generated image"
+                    className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    <IconTrash size={13} stroke={1.75} />
+                    {deleting ? "Deleting…" : "Delete"}
+                  </button>
+                )}
+              </div>
             </figcaption>
           </figure>
         );

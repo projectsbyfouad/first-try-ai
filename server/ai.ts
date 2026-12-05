@@ -248,6 +248,7 @@ export async function generateImage(input: {
         prompt: input.prompt,
         size: imageSize(input.orientation),
         quality: model.quality ?? "medium",
+        output_format: "jpeg",
         n: 1,
       }),
     });
@@ -257,7 +258,7 @@ export async function generateImage(input: {
     if (!image?.b64_json) throw new Error("The image provider returned no image data");
     const saved = await saveGeneratedImage({
       buffer: Buffer.from(image.b64_json, "base64"),
-      mimeType: "image/png",
+      mimeType: "image/jpeg",
       vendor: model.vendor,
       model: model.id,
       prompt: input.prompt,
