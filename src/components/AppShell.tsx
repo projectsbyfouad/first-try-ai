@@ -42,7 +42,7 @@ export function AppShell() {
         setRecentChats(
           (data.threads ?? [])
             .filter((thread: { archived: boolean }) => !thread.archived)
-            .slice(0, 10)
+            .slice(0, 15)
         );
       })
       .catch(() => {});
