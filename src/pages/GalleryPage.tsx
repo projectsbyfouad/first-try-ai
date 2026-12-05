@@ -1,4 +1,4 @@
-import { IconChevronDown, IconTrash } from "@tabler/icons-react";
+import { IconChevronDown, IconLoader2, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { deleteGalleryImages } from "../catalog/deleteImages";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
@@ -191,9 +191,14 @@ export function GalleryPage() {
             <button
               onClick={() => void loadImages(images.length)}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-paper hover:bg-ink/90"
+              aria-busy={loading}
+              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-paper hover:bg-ink/90 disabled:opacity-60"
             >
-              <IconChevronDown size={16} stroke={1.75} />
+              {loading ? (
+                <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+              ) : (
+                <IconChevronDown size={16} stroke={1.75} />
+              )}
               {loading ? "Loading…" : `Load more · ${total - images.length} remaining`}
             </button>
           </div>

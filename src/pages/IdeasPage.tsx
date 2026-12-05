@@ -3,6 +3,7 @@ import {
   IconCopy,
   IconFolderPlus,
   IconList,
+  IconLoader2,
   IconPencil,
   IconPhoto,
   IconPhotoPlus,
@@ -364,7 +365,7 @@ export function IdeasPage() {
                   onClick={openEditModal}
                   aria-label="Edit collection"
                   title="Rename or edit description"
-                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:bg-raised"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs hover:bg-paper-2"
                 >
                   <IconPencil size={14} stroke={1.75} />
                   <span className="hidden sm:inline">Edit</span>
@@ -383,7 +384,7 @@ export function IdeasPage() {
             )}
             <button
               onClick={() => setCreating(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs lg:hidden"
+              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-paper-2 lg:hidden"
             >
               <IconPlus size={14} stroke={1.75} />
               New
@@ -397,7 +398,7 @@ export function IdeasPage() {
               key={t}
               onClick={() => setTab(t)}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm capitalize ${
-                tab === t ? "bg-ink text-paper" : "text-ink-muted"
+                tab === t ? "bg-ink text-paper" : "text-ink-muted hover:bg-paper-2 hover:text-ink"
               }`}
             >
               {t === "prompts" ? <IconList size={14} stroke={1.75} /> : <IconPhoto size={14} stroke={1.75} />}
@@ -423,9 +424,10 @@ export function IdeasPage() {
                 <button
                   onClick={regenerate}
                   disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-line px-4 py-2 text-sm hover:bg-raised disabled:opacity-40"
+                  aria-busy={busy}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line px-4 py-2 text-sm hover:bg-paper-2 disabled:opacity-50"
                 >
-                  <IconRefresh size={16} stroke={1.75} />
+                  <IconRefresh size={16} stroke={1.75} className={busy ? "animate-spin" : undefined} />
                   {busy ? "Generating…" : "Regenerate"}
                 </button>
               </div>
@@ -535,14 +537,19 @@ export function IdeasPage() {
               />
             </label>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setCreating(false)} className="rounded-full px-4 py-2 text-sm">
+              <button type="button" onClick={() => setCreating(false)} className="rounded-full px-4 py-2 text-sm hover:bg-paper-2">
                 Cancel
               </button>
               <button
                 disabled={!newTitle.trim() || busy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white disabled:opacity-40"
+                aria-busy={busy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
               >
-                <IconSparkles size={16} stroke={1.75} />
+                {busy ? (
+                  <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+                ) : (
+                  <IconSparkles size={16} stroke={1.75} />
+                )}
                 {busy ? "Generating 20…" : "Generate 20 prompts"}
               </button>
             </div>
@@ -583,13 +590,15 @@ export function IdeasPage() {
               />
             </label>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditing(false)} className="rounded-full px-4 py-2 text-sm">
+              <button type="button" onClick={() => setEditing(false)} className="rounded-full px-4 py-2 text-sm hover:bg-paper-2">
                 Cancel
               </button>
               <button
                 disabled={!editTitle.trim() || busy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white disabled:opacity-40"
+                aria-busy={busy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
               >
+                {busy && <IconLoader2 size={16} stroke={1.75} className="animate-spin" />}
                 {busy ? "Saving…" : "Save changes"}
               </button>
             </div>
@@ -612,17 +621,22 @@ export function IdeasPage() {
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="rounded-full px-4 py-2 text-sm"
+                className="rounded-full px-4 py-2 text-sm hover:bg-paper-2"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 disabled={busy}
+                aria-busy={busy}
                 onClick={deleteActiveCollection}
-                className="inline-flex items-center gap-1.5 rounded-full bg-danger px-4 py-2 text-sm text-white disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-full bg-danger px-4 py-2 text-sm text-white hover:bg-danger/90 disabled:opacity-40"
               >
-                <IconTrash size={15} stroke={1.75} />
+                {busy ? (
+                  <IconLoader2 size={15} stroke={1.75} className="animate-spin" />
+                ) : (
+                  <IconTrash size={15} stroke={1.75} />
+                )}
                 {busy ? "Deleting…" : "Delete"}
               </button>
             </div>
@@ -643,7 +657,7 @@ export function IdeasPage() {
             </div>
             <button
               onClick={() => setPickerOpen(false)}
-              className="text-ink-muted"
+              className="rounded-lg p-1.5 text-ink-muted hover:bg-paper-2 hover:text-ink"
               aria-label="Close image picker"
               title="Close image picker"
             >
@@ -682,7 +696,7 @@ export function IdeasPage() {
                         })
                       }
                       className={`rounded-full px-3 py-1 text-xs ${
-                        on ? "bg-ink text-paper" : "border border-line"
+                        on ? "bg-ink text-paper hover:opacity-90" : "border border-line hover:bg-paper-2"
                       }`}
                     >
                       {c.title}
@@ -693,7 +707,7 @@ export function IdeasPage() {
             <button
               onClick={applyPicker}
               disabled={picked.size === 0}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white disabled:opacity-40"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
             >
               Add to {active.title}
               {alsoTo.size ? ` + ${alsoTo.size} more` : ""}

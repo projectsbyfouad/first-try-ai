@@ -5,7 +5,7 @@
  * consistent UI-based confirmation rather than browser-native `window.confirm`.
  */
 import { useId } from "react";
-import { IconTrash } from "@tabler/icons-react";
+import { IconLoader2, IconTrash } from "@tabler/icons-react";
 
 interface ConfirmDeleteModalProps {
   /** Short heading shown at the top of the dialog (e.g., "Delete image?"). */
@@ -73,10 +73,15 @@ export function ConfirmDeleteModal({
           <button
             type="button"
             disabled={pending}
+            aria-busy={pending}
             onClick={onConfirm}
             className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
           >
-            <IconTrash size={16} stroke={1.75} />
+            {pending ? (
+              <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
+            ) : (
+              <IconTrash size={16} stroke={1.75} />
+            )}
             {pending ? pendingLabel : confirmLabel}
           </button>
         </div>
