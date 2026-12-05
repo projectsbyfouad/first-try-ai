@@ -69,7 +69,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => navigate(`/chat?new=${Date.now()}`)}
-          className="mx-3 mb-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo px-3 py-2.5 text-sm font-medium text-white hover:bg-indigo-deep"
+          className="btn-primary mx-3 mb-4 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm"
         >
           <IconPlus size={16} stroke={1.75} />
           New chat
@@ -86,7 +86,7 @@ export function AppShell() {
                 `mb-0.5 block rounded-xl px-3 py-2.5 transition ${
                   pathname === "/chat" &&
                   new URLSearchParams(search).get("thread") === chat.id
-                    ? "bg-ink text-paper"
+                    ? "bg-ink text-on-ink"
                     : "text-ink-muted hover:bg-raised hover:text-ink"
                 }`
               }
@@ -102,7 +102,7 @@ export function AppShell() {
             className={({ isActive }) =>
               `mt-1 block rounded-xl px-3 py-2 text-[12px] font-medium transition ${
                 isActive
-                  ? "bg-ink text-paper"
+                  ? "bg-ink text-on-ink"
                   : "text-indigo hover:bg-raised dark:text-indigo-300"
               }`
             }

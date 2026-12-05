@@ -18,9 +18,13 @@
   --color-line: var(--line);
   --color-indigo: #4f46ff;
   --color-indigo-deep: #3c35d4;
+  /* Foreground on `bg-ink` surfaces (user bubbles, prompt cards). Distinct from page
+     `paper` in name only today; documented so filled controls do not rely on inherit. */
+  --color-on-ink: var(--on-ink);
 }
 
 :root {
+  --on-ink: #ffffff;
   --paper: #ffffff;
   --paper-2: #f4f4f5;
   --raised: #ffffff;
@@ -30,6 +34,7 @@
 }
 
 .dark {
+  --on-ink: #2c2c2c;
   --paper: #2c2c2c;
   --paper-2: #242424;
   --raised: #363636;
@@ -53,6 +58,13 @@
   }
   button:disabled {
     cursor: not-allowed;
+  }
+}
+
+@layer components {
+  /* Solid indigo actions: fixed white label so contrast holds inside inverted ink cards. */
+  .btn-primary {
+    @apply bg-indigo font-medium text-white hover:bg-indigo-deep;
   }
 }
 

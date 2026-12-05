@@ -138,7 +138,7 @@ export function ThreadsPage() {
           <button
             type="button"
             onClick={() => navigate(`/chat?new=${Date.now()}`)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep"
+            className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm"
           >
             <IconPlus size={16} stroke={1.75} />
             New chat
@@ -152,7 +152,7 @@ export function ThreadsPage() {
               type="button"
               onClick={() => setTab(t)}
               className={`rounded-full px-3.5 py-1.5 text-sm capitalize transition ${
-                tab === t ? "bg-ink text-paper" : "text-ink-muted hover:bg-raised hover:text-ink"
+                tab === t ? "bg-ink text-on-ink" : "text-ink-muted hover:bg-raised hover:text-ink"
               }`}
             >
               {t} chats

@@ -76,7 +76,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                   type="submit"
                   disabled={!password || submitting}
                   aria-busy={submitting}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-50"
+                  className="btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm disabled:opacity-50"
                 >
                   {submitting && <IconLoader2 size={16} stroke={1.75} className="animate-spin" />}
                   {submitting ? "Checking…" : "Continue"}

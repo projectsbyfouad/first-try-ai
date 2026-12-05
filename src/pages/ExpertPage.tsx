@@ -337,7 +337,7 @@ export function ExpertPage() {
                 <button
                   disabled={blocked}
                   onClick={() => toggleModel(model.id)}
-                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${on ? "bg-ink text-paper" : "hover:bg-paper-2 disabled:opacity-40"
+                  className={`mb-0.5 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ${on ? "bg-ink text-on-ink" : "hover:bg-paper-2 disabled:opacity-40"
                     }`}
                 >
                   {on ? (
@@ -347,7 +347,7 @@ export function ExpertPage() {
                   )}
                   <span className="min-w-0">
                     <span className="block truncate text-[13px] font-medium">{model.name}</span>
-                    <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
+                    <span className={`text-[11px] ${on ? "text-on-ink/60" : "text-ink-muted"}`}>
                       {model.vendor}
                     </span>
                   </span>
@@ -369,7 +369,7 @@ export function ExpertPage() {
           </div>
           <button
             onClick={() => setModelsOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-paper"
+            className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-on-ink"
           >
             <IconCpu size={14} stroke={1.75} />
             Models · {selected.length}/4
@@ -419,7 +419,7 @@ export function ExpertPage() {
                   onClick={() => generate()}
                   disabled={!prompt.trim() || selected.length === 0 || busyId !== null || optimizing || optimizedPreview !== null}
                   aria-busy={busyId !== null}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm disabled:opacity-40"
                 >
                   {/* Swap the play icon for a spinner while any generation request is in flight. */}
                   {busyId !== null ? (
@@ -508,7 +508,7 @@ export function ExpertPage() {
                         setOptimizedPreview(null);
                       }}
                       disabled={!optimizedPreview.value.trim()}
-                      className="rounded-full bg-indigo px-4 py-2 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                      className="btn-primary rounded-full px-4 py-2 text-sm disabled:opacity-40"
                     >
                       Apply optimized prompt
                     </button>
@@ -675,12 +675,12 @@ export function ExpertPage() {
                   <li key={model.id}>
                     <button
                       onClick={() => toggleModel(model.id)}
-                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${on ? "bg-ink text-paper" : "bg-raised"
+                      className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-3 ${on ? "bg-ink text-on-ink" : "bg-raised"
                         }`}
                     >
                       <span>
                         <span className="block text-sm font-medium">{model.name}</span>
-                        <span className={`text-[11px] ${on ? "text-paper/60" : "text-ink-muted"}`}>
+                        <span className={`text-[11px] ${on ? "text-on-ink/60" : "text-ink-muted"}`}>
                           {model.vendor}
                         </span>
                       </span>

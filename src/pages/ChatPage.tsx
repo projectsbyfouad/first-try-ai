@@ -1236,7 +1236,7 @@ export function ChatPage() {
             )}
             <button
               onClick={() => setShowModels((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-paper"
+              className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-xs text-on-ink"
             >
               <IconCpu size={14} stroke={1.75} />
               Models · {selectedModels.length}/4
@@ -1365,7 +1365,7 @@ export function ChatPage() {
               />
               <button
                 onClick={sendIdea}
-                className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                className="btn-primary inline-flex items-center gap-1.5 self-end rounded-2xl px-4 py-3 text-sm disabled:opacity-40"
                 disabled={stage === "thinking" || stage === "generating"}
               >
               {stage === "thinking" ? (
@@ -1608,7 +1608,7 @@ function ChatSetupPanel({
           type="button"
           onClick={onContinue}
           disabled={!canContinue}
-          className="mt-8 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl bg-ink px-6 py-3 text-sm text-paper disabled:cursor-not-allowed disabled:opacity-40"
+          className="mt-8 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl bg-ink px-6 py-3 text-sm text-on-ink disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconPlus size={16} stroke={1.75} />
           Start chatting
@@ -1659,7 +1659,7 @@ function MessageBubble({
     const forkLocked = workflowBusy || generating;
     return (
       <div className="ml-auto flex max-w-[80%] flex-col items-end">
-        <div className="rounded-2xl rounded-br-md bg-ink px-4 py-3 text-sm text-paper">
+        <div className="rounded-2xl rounded-br-md bg-ink px-4 py-3 text-sm text-on-ink">
           {message.text}
         </div>
         {branchNav && userBranchSurvey && (
@@ -1756,39 +1756,39 @@ function MessageBubble({
   }
   if (message.role === "prompt") {
     return (
-      <div className="rounded-3xl border border-line bg-ink p-5 text-paper">
-        <div className="text-[11px] uppercase tracking-[0.16em] text-paper/50">Final prompt</div>
-        <p className="mt-2 font-serif text-lg leading-snug">{message.text}</p>
+      <div className="rounded-3xl border border-line bg-ink p-5">
+        <div className="text-[11px] uppercase tracking-[0.16em] text-on-ink/50">Final prompt</div>
+        <p className="mt-2 font-serif text-lg leading-snug text-on-ink">{message.text}</p>
         {!message.approved ? (
           <div className="mt-4 flex gap-2">
             <button
               onClick={() => onApprove(message.id)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm"
+              className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm"
             >
               <IconCheck size={16} stroke={1.75} />
               {generationFailed ? "Retry generation" : "Approve & generate"}
             </button>
-            <span className="self-center text-xs text-paper/50">Or ask for changes below</span>
+            <span className="self-center text-xs text-on-ink/50">Or ask for changes below</span>
           </div>
         ) : generating ? (
           // Show a visible spinner badge on the approved prompt card while images are generating.
           <div
             role="status"
             aria-live="polite"
-            className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo/20 px-3.5 py-1.5 text-xs font-medium text-paper"
+            className="mt-4 inline-flex items-center gap-2 rounded-full bg-indigo/20 px-3.5 py-1.5 text-xs font-medium text-on-ink"
           >
             <IconLoader2 size={14} stroke={1.75} className="animate-spin" />
             <span>Generating images…</span>
           </div>
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <p className="text-xs text-paper/60">Approved</p>
+            <p className="text-xs text-on-ink/60">Approved</p>
             {canRegenerate && (
               <button
                 type="button"
                 onClick={() => onRegenerate(message.id)}
                 disabled={generating}
-                className="inline-flex items-center gap-1.5 rounded-full border border-paper/25 px-3 py-1.5 text-xs text-paper hover:bg-paper/10 disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-full border border-on-ink/25 px-3 py-1.5 text-xs text-on-ink hover:bg-on-ink/10 disabled:opacity-40"
               >
                 <IconRefresh size={14} stroke={1.75} />
                 Generate again

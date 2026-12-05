@@ -211,7 +211,7 @@ export function GalleryPage() {
               onClick={() => void loadImages(false)}
               disabled={loading}
               aria-busy={loading}
-              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-paper hover:bg-ink/90 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full bg-ink px-5 py-2.5 text-sm text-on-ink hover:bg-ink/90 disabled:opacity-60"
             >
               {loading ? (
                 <IconLoader2 size={16} stroke={1.75} className="animate-spin" />

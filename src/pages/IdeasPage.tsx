@@ -372,7 +372,7 @@ export function IdeasPage() {
         <div className="p-3">
           <button
             onClick={() => setCreating(true)}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo px-3 py-2 text-sm font-medium text-white hover:bg-indigo-deep"
+            className="btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm"
           >
             <IconFolderPlus size={16} stroke={1.75} />
             New collection
@@ -390,11 +390,11 @@ export function IdeasPage() {
                 setTab("prompts");
               }}
               className={`mb-0.5 w-full rounded-xl px-3 py-2.5 text-left ${
-                c.id === active?.id ? "bg-ink text-paper" : "hover:bg-paper-2"
+                c.id === active?.id ? "bg-ink text-on-ink" : "hover:bg-paper-2"
               }`}
             >
               <div className="truncate text-[13px] font-medium">{c.title}</div>
-              <div className={`text-[11px] ${c.id === active?.id ? "text-paper/60" : "text-ink-muted"}`}>
+              <div className={`text-[11px] ${c.id === active?.id ? "text-on-ink/60" : "text-ink-muted"}`}>
                 {c.prompts.length} prompts · {c.imageIds.length} images
               </div>
             </button>
@@ -451,7 +451,7 @@ export function IdeasPage() {
               key={t}
               onClick={() => setTab(t)}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm capitalize ${
-                tab === t ? "bg-ink text-paper" : "text-ink-muted hover:bg-paper-2 hover:text-ink"
+                tab === t ? "bg-ink text-on-ink" : "text-ink-muted hover:bg-paper-2 hover:text-ink"
               }`}
             >
               {t === "prompts" ? <IconList size={14} stroke={1.75} /> : <IconPhoto size={14} stroke={1.75} />}
@@ -520,7 +520,7 @@ export function IdeasPage() {
                 </p>
                 <button
                   onClick={openImagePicker}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep"
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm"
                   title="Browse generated images and add selected images to this collection"
                 >
                   <IconPhotoPlus size={16} stroke={1.75} />
@@ -535,7 +535,7 @@ export function IdeasPage() {
                   </p>
                   <button
                     onClick={openImagePicker}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep"
+                    className="btn-primary mt-4 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm"
                   >
                     <IconPhotoPlus size={16} stroke={1.75} />
                     Browse generated images
@@ -596,7 +596,7 @@ export function IdeasPage() {
               <button
                 disabled={!newTitle.trim() || busy}
                 aria-busy={busy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
+                className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm disabled:opacity-40"
               >
                 {busy ? (
                   <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
@@ -649,7 +649,7 @@ export function IdeasPage() {
               <button
                 disabled={!editTitle.trim() || busy}
                 aria-busy={busy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
+                className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm disabled:opacity-40"
               >
                 {busy && <IconLoader2 size={16} stroke={1.75} className="animate-spin" />}
                 {busy ? "Saving…" : "Save changes"}
@@ -749,7 +749,7 @@ export function IdeasPage() {
                         })
                       }
                       className={`rounded-full px-3 py-1 text-xs ${
-                        on ? "bg-ink text-paper hover:opacity-90" : "border border-line hover:bg-paper-2"
+                        on ? "bg-ink text-on-ink hover:opacity-90" : "border border-line hover:bg-paper-2"
                       }`}
                     >
                       {c.title}
@@ -760,7 +760,7 @@ export function IdeasPage() {
             <button
               onClick={applyPicker}
               disabled={picked.size === 0 && (!imagesComplete || active.imageIds.length === 0)}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-indigo px-4 py-2 text-sm text-white hover:bg-indigo-deep disabled:opacity-40"
+              className="btn-primary mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm disabled:opacity-40"
             >
               {imagesComplete ? "Save to" : "Add to"} {active.title}
               {alsoTo.size ? ` + ${alsoTo.size} more` : ""}
