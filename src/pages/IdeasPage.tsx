@@ -17,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageDetailModal } from "../components/ImageDetailModal";
 import { ImageMasonry } from "../components/ImageMasonry";
 import type { GalleryImage } from "../catalog/gallery";
+import { useTabParam } from "../hooks/useTabParam";
 
 type Collection = {
   id: string;
@@ -63,7 +64,8 @@ export function IdeasPage() {
   // image IDs are kept in Sets so repeated toggles stay unique and inexpensive.
   const [collections, setCollections] = useState<Collection[]>([]);
   const [activeId, setActiveId] = useState<string>(() => readStoredActiveCollectionId());
-  const [tab, setTab] = useState<"prompts" | "images">("prompts");
+  // Prompts vs Images lives in `?tab=` so a refresh restores the open panel.
+  const [tab, setTab] = useTabParam(["prompts", "images"], "prompts");
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");

@@ -1,7 +1,16 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdeasPage } from "../pages/IdeasPage";
+
+function renderIdeas(path = "/ideas") {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <IdeasPage />
+    </MemoryRouter>
+  );
+}
 
 describe("IdeasPage collection management", () => {
   // API returns newest-first; sidebar should still show topics A–Z.
@@ -61,7 +70,7 @@ describe("IdeasPage collection management", () => {
   });
 
   it("lists topics in A–Z order and opens the first title alphabetically by default", async () => {
-    render(<IdeasPage />);
+    renderIdeas();
 
     expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
 
@@ -72,7 +81,7 @@ describe("IdeasPage collection management", () => {
 
   it("remembers the selected topic when the page is opened again", async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<IdeasPage />);
+    const { unmount } = renderIdeas();
 
     expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Space/ }));
@@ -82,14 +91,14 @@ describe("IdeasPage collection management", () => {
     });
 
     unmount();
-    render(<IdeasPage />);
+    renderIdeas();
 
     expect(await screen.findByRole("heading", { name: "Space" })).toBeInTheDocument();
   });
 
   it("renames an idea page and edits its description", async () => {
     const user = userEvent.setup();
-    render(<IdeasPage />);
+    renderIdeas();
 
     expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
     expect(screen.getByText("Prehistoric scenes")).toBeInTheDocument();
@@ -114,7 +123,7 @@ describe("IdeasPage collection management", () => {
 
   it("deletes an idea page and selects the next remaining one", async () => {
     const user = userEvent.setup();
-    render(<IdeasPage />);
+    renderIdeas();
 
     expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
 
@@ -127,5 +136,34 @@ describe("IdeasPage collection management", () => {
       expect(screen.getByRole("heading", { name: "Space" })).toBeInTheDocument();
     });
     expect(screen.queryByText("Dinosaurs")).not.toBeInTheDocument();
+  });
+
+  it("opens the images tab when the URL asks for it", async () => {
+    renderIdeas("/ideas?tab=images");
+
+    expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/This collection has no images yet/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText("A T-Rex in mist")).not.toBeInTheDocument();
+  });
+
+  it("stays on the images tab after a remount that mimics refresh", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderIdeas("/ideas");
+
+    expect(await screen.findByText("A T-Rex in mist")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "images" }));
+    expect(
+      screen.getByText(/This collection has no images yet/)
+    ).toBeInTheDocument();
+
+    unmount();
+    renderIdeas("/ideas?tab=images");
+
+    expect(await screen.findByRole("heading", { name: "Dinosaurs" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/This collection has no images yet/)
+    ).toBeInTheDocument();
   });
 });

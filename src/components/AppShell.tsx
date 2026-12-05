@@ -24,6 +24,11 @@ const nav = [
   { to: "/ideas", label: "Ideas", hint: "Starter collections", icon: IconBulb },
 ];
 
+/** Keep the current query when the user re-clicks the open page so a tab param is not wiped. */
+function pathWithCurrentSearch(to: string, pathname: string, search: string) {
+  return pathname === to ? `${to}${search}` : to;
+}
+
 export function AppShell() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
@@ -98,7 +103,7 @@ export function AppShell() {
             <p className="px-3 py-2 text-xs text-ink-muted">No recent chats yet</p>
           )}
           <NavLink
-            to="/threads"
+            to={pathWithCurrentSearch("/threads", pathname, search)}
             className={({ isActive }) =>
               `mt-1 block rounded-xl px-3 py-2 text-[12px] font-medium transition ${
                 isActive
@@ -115,7 +120,7 @@ export function AppShell() {
           {nav.map((item) => (
             <NavLink
               key={item.to}
-              to={item.to}
+              to={pathWithCurrentSearch(item.to, pathname, search)}
               title={item.hint}
               className={({ isActive }) =>
                 `flex items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
@@ -169,7 +174,7 @@ export function AppShell() {
             {nav.map((item) => (
               <NavLink
                 key={item.to}
-                to={item.to}
+                to={pathWithCurrentSearch(item.to, pathname, search)}
                 className={({ isActive }) =>
                   `rounded-full p-2 ${isActive ? "bg-indigo text-white" : "text-ink-muted"}`
                 }

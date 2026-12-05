@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { IconArchive, IconArchiveOff, IconMessage, IconPlus, IconTrash } from "@tabler/icons-react";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
+import { useTabParam } from "../hooks/useTabParam";
 
 type Thread = {
   id: string;
@@ -35,7 +36,8 @@ export function ThreadsPage() {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"active" | "archived">("active");
+  // Active vs Archived lives in `?tab=` so a refresh restores the open list.
+  const [tab, setTab] = useTabParam(["active", "archived"], "active");
   const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
   const [deletingThread, setDeletingThread] = useState(false);
   const [deleteError, setDeleteError] = useState("");
