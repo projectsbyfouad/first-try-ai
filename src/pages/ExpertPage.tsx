@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { downloadImage } from "../catalog/downloadImage";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
+import { ImageLightbox } from "../components/ImageLightbox";
 import { useConfig } from "../config";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 import {
@@ -92,16 +93,6 @@ export function ExpertPage() {
   // Set synchronously so a second click cannot start another provider run
   // before React re-renders the disabled button.
   const operationLockRef = useRef(false);
-
-  useEffect(() => {
-    if (!lightboxUrl) return;
-    // Allow dismissing the full-screen image preview with Escape.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLightboxUrl(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxUrl]);
 
   useEffect(() => {
     // Load persisted expert batches from the server so prompt history and
@@ -628,67 +619,28 @@ export function ExpertPage() {
         </div>
       </main>
 
-      {lightboxUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Generated image preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4"
-          onClick={() => setLightboxUrl(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="Close image preview"
-            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
-          >
-            <IconX size={20} stroke={1.75} />
-          </button>
-          {(() => {
-            const fromUrl = imageIdFromUrl(lightboxUrl);
-            const fromBatch = batches
-              .flatMap((batch) => batch.images)
-              .find((img) => img.url === lightboxUrl)?.id;
-            const imageId = fromBatch ?? fromUrl;
-            return (
-              <div
-                className="absolute left-4 top-4 flex items-center gap-2"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => downloadImage(lightboxUrl)}
-                  aria-label="Download generated image"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-sm text-white backdrop-blur-sm hover:bg-white/25"
-                >
-                  <IconDownload size={16} stroke={1.75} />
-                  Download
-                </button>
-                {imageId && (
-                  <button
-                    type="button"
-                    disabled={deletingImageId === imageId}
-                    onClick={() => {
-                      setImageDeleteError("");
-                      setPendingDeleteImageId(imageId);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
-                  >
-                    <IconTrash size={16} stroke={1.75} />
-                    {deletingImageId === imageId ? "Deleting…" : "Delete"}
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-          <img
-            src={lightboxUrl}
-            alt="Generated image full screen"
-            className="max-h-full max-w-full object-contain"
-            onClick={(event) => event.stopPropagation()}
+      {lightboxUrl && (() => {
+        const fromUrl = imageIdFromUrl(lightboxUrl);
+        const fromBatch = batches
+          .flatMap((batch) => batch.images)
+          .find((img) => img.url === lightboxUrl)?.id;
+        const imageId = fromBatch ?? fromUrl;
+        return (
+          <ImageLightbox
+            imageUrl={lightboxUrl}
+            onClose={() => setLightboxUrl(null)}
+            onDelete={
+              imageId
+                ? () => {
+                    setImageDeleteError("");
+                    setPendingDeleteImageId(imageId);
+                  }
+                : undefined
+            }
+            deleting={imageId !== null && deletingImageId === imageId}
           />
-        </div>
-      )}
+        );
+      })()}
 
       {pendingDeleteImageId && (
         <ConfirmDeleteModal

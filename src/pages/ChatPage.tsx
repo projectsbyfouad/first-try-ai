@@ -24,6 +24,7 @@ import { useConfig } from "../config";
 import { deleteGalleryImages, imageIdFromUrl } from "../catalog/deleteImages";
 import { downloadImage } from "../catalog/downloadImage";
 import { ConfirmDeleteModal } from "../components/ConfirmDeleteModal";
+import { ImageLightbox } from "../components/ImageLightbox";
 import { DEFAULT_MODEL_IDS, MODELS } from "../catalog/models";
 import {
   commitSurveyForkBranch,
@@ -268,15 +269,6 @@ export function ChatPage() {
     });
   }, [loadedThreadId, messages]);
 
-  useEffect(() => {
-    if (!lightboxUrl) return;
-    // Allow dismissing the full-screen image preview with Escape.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLightboxUrl(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxUrl]);
 
   const activeThread = threads.find((t) => t.id === activeId);
   // Survey length and orientation belong on one setup step so choosing one option
@@ -1427,68 +1419,29 @@ export function ChatPage() {
 
       {/* This in-app confirmation makes the image-retention choice explicit;
           no browser-native confirmation can explain the consequences clearly. */}
-      {lightboxUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Generated image preview"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4"
-          onClick={() => setLightboxUrl(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="Close image preview"
-            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
-          >
-            <IconX size={20} stroke={1.75} />
-          </button>
-          {(() => {
-            const imageId = imageIdFromUrl(lightboxUrl);
-            return (
-              <div
-                className="absolute left-4 top-4 flex items-center gap-2"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => downloadImage(lightboxUrl)}
-                  aria-label="Download generated image"
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-2 text-sm text-white backdrop-blur-sm hover:bg-white/25"
-                >
-                  <IconDownload size={16} stroke={1.75} />
-                  Download
-                </button>
-                {imageId && (
-                  <button
-                    type="button"
-                    disabled={deletingImageId === imageId}
-                    onClick={() => {
-                      const match = messages.find(
-                        (message): message is Extract<Message, { role: "images" }> =>
-                          message.role === "images" && message.urls.includes(lightboxUrl)
-                      );
-                      if (!match) return;
-                      const index = match.urls.indexOf(lightboxUrl);
-                      if (index >= 0) requestDeleteChatImage(match.id, index);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50"
-                  >
-                    <IconTrash size={16} stroke={1.75} />
-                    {deletingImageId === imageId ? "Deleting…" : "Delete"}
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-          <img
-            src={lightboxUrl}
-            alt="Generated image full screen"
-            className="max-h-full max-w-full object-contain"
-            onClick={(event) => event.stopPropagation()}
+      {lightboxUrl && (() => {
+        const imageId = imageIdFromUrl(lightboxUrl);
+        return (
+          <ImageLightbox
+            imageUrl={lightboxUrl}
+            onClose={() => setLightboxUrl(null)}
+            onDelete={
+              imageId
+                ? () => {
+                    const match = messages.find(
+                      (message): message is Extract<Message, { role: "images" }> =>
+                        message.role === "images" && message.urls.includes(lightboxUrl)
+                    );
+                    if (!match) return;
+                    const index = match.urls.indexOf(lightboxUrl);
+                    if (index >= 0) requestDeleteChatImage(match.id, index);
+                  }
+                : undefined
+            }
+            deleting={imageId !== null && deletingImageId === imageId}
           />
-        </div>
-      )}
+        );
+      })()}
 
       {pendingImageDelete && (
         <ConfirmDeleteModal

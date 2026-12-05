@@ -1,7 +1,8 @@
-import { IconDownload, IconTrash, IconX } from "@tabler/icons-react";
-import { useEffect } from "react";
+import { IconArrowsMaximize, IconDownload, IconTrash, IconX } from "@tabler/icons-react";
+import { useEffect, useState } from "react";
 import { downloadImage } from "../catalog/downloadImage";
 import { formatWhen, modelMeta, type GalleryImage } from "../catalog/gallery";
+import { ImageLightbox } from "./ImageLightbox";
 
 export function ImageDetailModal({
   image,
@@ -14,15 +15,22 @@ export function ImageDetailModal({
   onDelete?: () => void;
   deleting?: boolean;
 }) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
   useEffect(() => {
-    // Support keyboard dismissal in addition to backdrop and close-button
-    // clicks; remove the global listener as soon as this detail view closes.
+    // Escape closes the full-screen preview first so users can return to metadata
+    // without leaving the detail panel; only then dismiss the detail modal.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (lightboxOpen) {
+        setLightboxOpen(false);
+        return;
+      }
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, lightboxOpen]);
 
   const meta = modelMeta(image.modelId);
 
@@ -37,12 +45,22 @@ export function ImageDetailModal({
         className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden bg-paper md:h-auto md:max-h-[90vh] md:flex-row md:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex min-h-0 min-w-0 flex-[2] items-center justify-center bg-ink">
+        <div className="group/image relative flex min-h-0 min-w-0 flex-[2] items-center justify-center bg-ink">
           <img
             src={image.url}
             alt=""
             className="max-h-[55vh] w-full object-contain md:max-h-[90vh]"
           />
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            aria-label="View image full screen"
+            className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors hover:bg-black/25 focus-visible:bg-black/25"
+          >
+            <span className="rounded-full bg-black/55 p-3 text-white opacity-100 shadow-lg transition-opacity md:opacity-0 md:group-hover/image:opacity-100 md:group-focus-within/image:opacity-100">
+              <IconArrowsMaximize size={22} stroke={1.75} />
+            </span>
+          </button>
         </div>
         <aside className="flex w-full shrink-0 flex-col border-t border-line md:w-[34%] md:border-l md:border-t-0">
           <div className="flex items-center justify-between px-5 py-4">
@@ -93,6 +111,14 @@ export function ImageDetailModal({
           </div>
         </aside>
       </div>
+      {lightboxOpen && (
+        <ImageLightbox
+          imageUrl={image.url}
+          onClose={() => setLightboxOpen(false)}
+          onDelete={onDelete}
+          deleting={deleting}
+        />
+      )}
     </div>
   );
 }
