@@ -89,7 +89,22 @@ export function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [idea, setIdea] = useState("");
   const [revision, setRevision] = useState("");
-  const [selectedModels, setSelectedModels] = useState<string[]>([...DEFAULT_MODEL_IDS]);
+  // Restore the user's most recently selected models across reloads and new threads,
+  // falling back to DEFAULT_MODEL_IDS when no valid selection is stored.
+  const [selectedModels, setSelectedModels] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("chat:selectedModels");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.every((id) => typeof id === "string") && parsed.length > 0) {
+          return parsed.slice(0, 4);
+        }
+      }
+    } catch {
+      // Ignore storage errors (e.g., private browsing or malformed JSON).
+    }
+    return [...DEFAULT_MODEL_IDS];
+  });
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [showModels, setShowModels] = useState(false);
@@ -104,6 +119,17 @@ export function ChatPage() {
     messageId: string;
     index: number;
   } | null>(null);
+
+  useEffect(() => {
+    // Persist non-empty model selections so new threads and reloads keep the user's
+    // most recent choice instead of resetting to DEFAULT_MODEL_IDS.
+    if (selectedModels.length === 0) return;
+    try {
+      window.localStorage.setItem("chat:selectedModels", JSON.stringify(selectedModels));
+    } catch {
+      // Ignore storage quota or access errors.
+    }
+  }, [selectedModels]);
 
   useEffect(() => {
     // Reconcile defaults with the server's provider-filtered model catalog,
@@ -1030,40 +1056,41 @@ export function ChatPage() {
           )}
         </div>
 
-        <div className="border-t border-line bg-paper/90 px-4 py-3">
-          <div className="mx-auto flex w-full max-w-[1000px] gap-2">
-            <textarea
-              value={composer}
-              onChange={(e) => {
-                setComposer(e.target.value);
-                if (e.target.value.trim()) setComposerError("");
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendIdea();
-                }
-              }}
-              disabled={needsSetup || stage === "thinking" || stage === "generating"}
-              aria-invalid={Boolean(composerError)}
-              aria-describedby={composerError ? "composer-error" : undefined}
-              placeholder={
-                needsSetup
-                  ? "Choose survey length and orientation first"
-                  : stage === "results"
+        {/* Hide the composer until survey length and orientation are chosen so new chats
+            don't show a disabled input that looks ready to type in. */}
+        {!needsSetup && (
+          <div className="border-t border-line bg-paper/90 px-4 py-3">
+            <div className="mx-auto flex w-full max-w-[1000px] gap-2">
+              <textarea
+                value={composer}
+                onChange={(e) => {
+                  setComposer(e.target.value);
+                  if (e.target.value.trim()) setComposerError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendIdea();
+                  }
+                }}
+                disabled={stage === "thinking" || stage === "generating"}
+                aria-invalid={Boolean(composerError)}
+                aria-describedby={composerError ? "composer-error" : undefined}
+                placeholder={
+                  stage === "results"
                     ? "Describe a revision…"
                     : "What do you want an image of?"
-              }
-              rows={2}
-              className={`min-h-[52px] flex-1 resize-none rounded-2xl border bg-raised px-4 py-3 text-sm outline-none focus:border-indigo ${
-                composerError ? "border-red-400" : "border-line"
-              }`}
-            />
-            <button
-              onClick={sendIdea}
-              className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
-              disabled={needsSetup || stage === "thinking" || stage === "generating"}
-            >
+                }
+                rows={2}
+                className={`min-h-[52px] flex-1 resize-none rounded-2xl border bg-raised px-4 py-3 text-sm outline-none focus:border-indigo ${
+                  composerError ? "border-red-400" : "border-line"
+                }`}
+              />
+              <button
+                onClick={sendIdea}
+                className="inline-flex items-center gap-1.5 self-end rounded-2xl bg-indigo px-4 py-3 text-sm font-medium text-white hover:bg-indigo-deep disabled:opacity-40"
+                disabled={stage === "thinking" || stage === "generating"}
+              >
               {stage === "thinking" ? (
                 <IconLoader2 size={16} stroke={1.75} className="animate-spin" />
               ) : (
@@ -1109,7 +1136,8 @@ export function ChatPage() {
               )}
             </div>
           )}
-        </div>
+          </div>
+        )}
       </main>
 
       {/* Keep the complete active/archive manager in a drawer so the global
@@ -1152,14 +1180,14 @@ export function ChatPage() {
                     className="min-w-0 flex-1 text-left"
                     onClick={() => void selectThread(t.id)}
                   >
-                    <div className="truncate font-medium leading-snug">{t.title}</div>
+                    <div className="truncate font-medium leading-snug" title={t.title}>{t.title}</div>
                     <div className="mt-0.5 text-[11px] text-ink-muted">{displayUpdated(t.updated)}</div>
                   </button>
                   <div className="flex shrink-0 items-center gap-3 border-l border-line pl-3">
                     <button
                       type="button"
                       onClick={() => archiveThread(t.id, !t.archived)}
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-indigo hover:bg-paper"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-indigo hover:bg-paper dark:text-indigo-300 dark:hover:bg-paper-2"
                     >
                       {t.archived ? (
                         <IconArchiveOff size={14} stroke={1.75} />
