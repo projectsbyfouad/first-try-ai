@@ -607,6 +607,49 @@ app.get("/api/chats/:id", async (req, res) => {
     );
     if (!rows[0]) return res.status(404).json({ error: "Chat not found" });
     const row = rows[0];
+
+    // Prune image entries from persisted chat messages when the underlying
+    // gallery record has been deleted so the thread never renders broken
+    // image placeholders.
+    const rawMessages = Array.isArray(row.messages) ? row.messages : [];
+    const extractImageId = (url: unknown): string | null => {
+      if (typeof url !== "string") return null;
+      const match = url.match(/\/api\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i);
+      return match ? match[1] : null;
+    };
+    const referencedIds = new Set<string>();
+    for (const msg of rawMessages) {
+      if (msg?.role === "images" && Array.isArray(msg.urls)) {
+        msg.urls.forEach((url: unknown, i: number) => {
+          const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? extractImageId(url);
+          if (id && /^[0-9a-f-]{36}$/i.test(id)) referencedIds.add(id);
+        });
+      }
+    }
+    let existingIds = new Set<string>();
+    if (referencedIds.size > 0) {
+      const { rows: imageRows } = await pool.query<{ id: string }>(
+        "SELECT id FROM images WHERE id = ANY($1::uuid[])",
+        [[...referencedIds]]
+      );
+      existingIds = new Set(imageRows.map((r) => r.id));
+    }
+    const messages = rawMessages.flatMap((msg: any) => {
+      if (msg?.role !== "images" || !Array.isArray(msg.urls)) return [msg];
+      const keepIndices: number[] = [];
+      msg.urls.forEach((url: unknown, i: number) => {
+        const id = (Array.isArray(msg.imageIds) && typeof msg.imageIds[i] === "string" ? msg.imageIds[i] : null) ?? extractImageId(url);
+        if (!id || existingIds.has(id)) {
+          keepIndices.push(i);
+        }
+      });
+      if (keepIndices.length === 0) return [];
+      const urls = keepIndices.map((i) => msg.urls[i]);
+      const models = Array.isArray(msg.models) ? keepIndices.map((i) => msg.models[i]) : msg.models;
+      const imageIds = Array.isArray(msg.imageIds) ? keepIndices.map((i) => msg.imageIds[i]) : undefined;
+      return [{ ...msg, urls, models, ...(imageIds ? { imageIds } : {}) }];
+    });
+
     res.json({
       id: row.id,
       title: row.title,
@@ -615,7 +658,7 @@ app.get("/api/chats/:id", async (req, res) => {
       surveyLength: row.survey_length,
       idea: row.idea ?? "",
       revision: row.revision ?? "",
-      messages: row.messages,
+      messages,
       updated: row.updated_at,
     });
   } catch (err) {
