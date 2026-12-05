@@ -97,6 +97,18 @@ export function AppShell() {
           {recentChats.length === 0 && (
             <p className="px-3 py-2 text-xs text-ink-muted">No recent chats yet</p>
           )}
+          <NavLink
+            to="/threads"
+            className={({ isActive }) =>
+              `mt-1 block rounded-xl px-3 py-2 text-[12px] font-medium transition ${
+                isActive
+                  ? "bg-ink text-paper"
+                  : "text-indigo hover:bg-raised dark:text-indigo-300"
+              }`
+            }
+          >
+            See all threads
+          </NavLink>
         </div>
         {/* Page routes use a single-line row so mode switching stays visible above the footer on short viewports. */}
         <nav className="flex shrink-0 flex-col gap-px border-t border-line px-2 py-2">

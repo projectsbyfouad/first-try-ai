@@ -6,7 +6,6 @@ import {
   IconChevronRight,
   IconCpu,
   IconLoader2,
-  IconList,
   IconPencil,
   IconPlus,
   IconRefresh,
@@ -66,8 +65,6 @@ export function ChatPage() {
   // the summary list powers navigation, while messages and workflow state are
   // loaded only for the currently selected thread.
   const [threads, setThreads] = useState<Thread[]>([]);
-  const [listOpen, setListOpen] = useState(false);
-  const [listTab, setListTab] = useState<"active" | "archived">("active");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loadedThreadId, setLoadedThreadId] = useState<string | null>(null);
   const skipNextSaveRef = useRef(false);
@@ -227,9 +224,6 @@ export function ChatPage() {
   }, [lightboxUrl]);
 
   const activeThread = threads.find((t) => t.id === activeId);
-  const visibleThreads = threads.filter((t) =>
-    listTab === "archived" ? t.archived : !t.archived
-  );
   // Survey length and orientation belong on one setup step so choosing one option
   // never advances past the other or leaves the workflow without a valid orientation.
   const needsSetup =
@@ -313,7 +307,6 @@ export function ChatPage() {
     setIdea("");
     setRevision("");
     setStage("orientation");
-    setListOpen(false);
     setComposer("");
   }
 
@@ -360,7 +353,6 @@ export function ChatPage() {
       setRevision(thread.revision?.trim() ? thread.revision : workflow.revision);
       setComposer("");
       setStage(workflow.stage);
-      setListOpen(false);
     } catch (error) {
       setStage("idle");
       setThreadError(errorMessage(error));
@@ -923,13 +915,6 @@ export function ChatPage() {
               <IconPlus size={14} stroke={1.75} />
               New
             </button>
-            <button
-              onClick={() => setListOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-line px-3 py-1.5 text-xs"
-            >
-              <IconList size={14} stroke={1.75} />
-              Threads
-            </button>
             {activeThread && (
               <button
                 onClick={() => archiveThread(activeThread.id, !activeThread.archived)}
@@ -1139,82 +1124,6 @@ export function ChatPage() {
           </div>
         )}
       </main>
-
-      {/* Keep the complete active/archive manager in a drawer so the global
-          sidebar can stay focused on the 10 most recent active chats. */}
-      {listOpen && (
-        <div className="fixed inset-0 z-20 flex bg-ink/30" onClick={() => setListOpen(false)}>
-          <div
-            className="ml-auto flex h-full w-full max-w-md flex-col bg-paper shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <h2 className="font-serif text-2xl">All threads</h2>
-              <button onClick={() => setListOpen(false)} className="text-ink-muted" aria-label="Close">
-                <IconX size={18} stroke={1.75} />
-              </button>
-            </div>
-            <div className="flex gap-2 px-5 pb-1 pt-4">
-              {(["active", "archived"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setListTab(tab)}
-                  className={`rounded-full px-3 py-1.5 text-sm capitalize ${
-                    listTab === tab ? "bg-ink text-paper" : "text-ink-muted"
-                  }`}
-                >
-                  {tab} chats
-                </button>
-              ))}
-            </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
-              {visibleThreads.length === 0 && (
-                <p className="px-2 py-8 text-center text-sm text-ink-muted">Nothing here yet.</p>
-              )}
-              {visibleThreads.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-center gap-3 rounded-2xl border border-line bg-raised px-4 py-3.5"
-                >
-                  <button
-                    className="min-w-0 flex-1 text-left"
-                    onClick={() => void selectThread(t.id)}
-                  >
-                    <div className="truncate font-medium leading-snug" title={t.title}>{t.title}</div>
-                    <div className="mt-0.5 text-[11px] text-ink-muted">{displayUpdated(t.updated)}</div>
-                  </button>
-                  <div className="flex shrink-0 items-center gap-3 border-l border-line pl-3">
-                    <button
-                      type="button"
-                      onClick={() => archiveThread(t.id, !t.archived)}
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-indigo hover:bg-paper dark:text-indigo-300 dark:hover:bg-paper-2"
-                    >
-                      {t.archived ? (
-                        <IconArchiveOff size={14} stroke={1.75} />
-                      ) : (
-                        <IconArchive size={14} stroke={1.75} />
-                      )}
-                      {t.archived ? "Restore" : "Archive"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteError("");
-                        setDeleteTarget(t);
-                      }}
-                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs text-red-600 hover:bg-red-50"
-                      aria-label={`Delete ${t.title}`}
-                    >
-                      <IconTrash size={14} stroke={1.75} />
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* This in-app confirmation makes the image-retention choice explicit;
           no browser-native confirmation can explain the consequences clearly. */}
@@ -1674,14 +1583,4 @@ function errorMessage(error: unknown) {
 
 function isOrientation(value: unknown): value is Orientation {
   return value === "square" || value === "landscape" || value === "portrait";
-}
-
-function displayUpdated(value: string) {
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return value;
-  const elapsed = Math.max(0, Date.now() - timestamp);
-  if (elapsed < 60_000) return "Just now";
-  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
-  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
-  return new Date(timestamp).toLocaleDateString();
 }
