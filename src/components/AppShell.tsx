@@ -118,23 +118,23 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
-        <div className="border-t border-line px-3 py-3">
+        <div className="flex flex-col gap-px border-t border-line px-2 py-2">
           {/* Docs stay outside the route nav because they open the hosted guide, not an in-app page. */}
           <DocsLink />
           <button
             type="button"
             onClick={toggle}
-            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-muted hover:bg-raised hover:text-ink"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-medium leading-tight text-ink-muted hover:bg-raised hover:text-ink"
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           >
             {theme === "dark" ? (
-              <IconSun size={18} stroke={1.75} />
+              <IconSun size={16} stroke={1.75} className="shrink-0" aria-hidden />
             ) : (
-              <IconMoon size={18} stroke={1.75} />
+              <IconMoon size={16} stroke={1.75} className="shrink-0" aria-hidden />
             )}
-            {theme === "dark" ? "Light mode" : "Dark mode"}
+            <span className="truncate">{theme === "dark" ? "Light mode" : "Dark mode"}</span>
           </button>
-          <div className="mt-2 space-y-1 px-3 py-1 text-[11px] text-ink-muted">
+          <div className="mt-1.5 space-y-1 px-2.5 py-1 text-[11px] text-ink-muted">
             <div className="flex items-center gap-2">
               <IconKey size={14} stroke={1.75} />
               Text: {textProvider === "openai" ? "OpenAI" : "Google"}

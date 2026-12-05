@@ -38,11 +38,11 @@ export function DocsLink({ compact = false }: DocsLinkProps) {
       href={DOCS_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm text-ink-muted hover:bg-raised hover:text-ink"
+      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] font-medium leading-tight text-ink-muted transition hover:bg-raised hover:text-ink"
       aria-label={ariaLabel}
     >
-      <IconBook size={18} stroke={1.75} />
-      {label}
+      <IconBook size={16} stroke={1.75} className="shrink-0" aria-hidden />
+      <span className="truncate">{label}</span>
     </a>
   );
 }
