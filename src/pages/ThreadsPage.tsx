@@ -65,7 +65,7 @@ export function ThreadsPage() {
     setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, archived } : t)));
     try {
       const response = await fetch(`/api/chats/${id}`, {
-        method: "PUT",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ archived }),
       });

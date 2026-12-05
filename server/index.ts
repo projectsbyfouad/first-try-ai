@@ -709,6 +709,25 @@ app.put("/api/chats/:id", async (req, res) => {
   }
 });
 
+app.patch("/api/chats/:id", async (req, res) => {
+  // Update only archive status without requiring the full conversation snapshot.
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: "Invalid chat id" });
+  const { archived } = req.body ?? {};
+  if (typeof archived !== "boolean") {
+    return res.status(400).json({ error: "Invalid archive state" });
+  }
+  try {
+    const { rows } = await pool.query(
+      "UPDATE chat_threads SET archived = $2 WHERE id = $1 RETURNING updated_at",
+      [req.params.id, archived]
+    );
+    if (!rows[0]) return res.status(404).json({ error: "Chat not found" });
+    res.json({ updated: rows[0].updated_at });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Could not update this chat" });
+  }
+});
+
 app.delete("/api/chats/:id", async (req, res) => {
   // The query flag comes from the in-app delete dialog. By default, deleting a
   // thread leaves its images in the gallery; only an explicit true removes
