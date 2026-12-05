@@ -549,9 +549,9 @@ app.get("/api/chats", async (_req, res) => {
       `SELECT chat_threads.id, title, archived, updated_at,
               (SELECT count(*)::int FROM images
                WHERE source = 'chat' AND source_id = chat_threads.id::text) AS image_count,
-              (SELECT url FROM images
+              (SELECT relative_path FROM images
                WHERE source = 'chat' AND source_id = chat_threads.id::text
-               ORDER BY created_at DESC LIMIT 1) AS thumbnail_url
+               ORDER BY created_at DESC LIMIT 1) AS thumbnail_path
        FROM chat_threads
        ORDER BY updated_at DESC`
     );
@@ -562,7 +562,7 @@ app.get("/api/chats", async (_req, res) => {
         archived: row.archived,
         updated: row.updated_at,
         imageCount: row.image_count,
-        thumbnailUrl: row.thumbnail_url ?? null,
+        thumbnailUrl: row.thumbnail_path ? `/files/${row.thumbnail_path}` : null,
       })),
     });
   } catch (err) {
