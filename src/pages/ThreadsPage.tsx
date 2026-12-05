@@ -165,8 +165,8 @@ export function ThreadsPage() {
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   onClick={() => navigate(`/chat?thread=${encodeURIComponent(t.id)}`)}
                 >
-                  {/* 48x48 (h-12 w-12) 1:1 thumbnail cropped with object-cover for any aspect ratio. */}
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line bg-paper">
+                  {/* 64x64 (h-16 w-16) 1:1 thumbnail cropped with object-cover for any aspect ratio. */}
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line bg-paper">
                     {t.thumbnailUrl ? (
                       <img
                         src={t.thumbnailUrl}
