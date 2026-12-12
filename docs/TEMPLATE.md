@@ -1,6 +1,6 @@
 # Railway template overview
 
-Deploy **First Try AI**—source-available personal AI image generation with in-app prompt optimization. Use and deploy **unmodified** copies per [LICENSE](../LICENSE); this is not an OSI open source license.
+Deploy **First Try AI**—source-available personal AI image generation with in-app prompt optimization. Use and deploy **unmodified** copies only, as described in [LICENSE](../LICENSE).
 
 ## What you get
 

@@ -1,7 +1,7 @@
 # First Try AI™
 
 - **Documentation:** [docs.firsttry.ai](https://docs.firsttry.ai) (staging host: [ftai-documentation-production.up.railway.app](https://ftai-documentation-production.up.railway.app/))
-- **License:** [LICENSE](./LICENSE) — **source-available**, not open source under an OSI-approved license
+- **License:** [LICENSE](./LICENSE) — **source-available** (unmodified run/deploy only; not an OSI-approved license)
 
 Source-available AI image generator for personal use. See [LICENSE](./LICENSE): you may run and deploy unmodified copies; modification and redistribution of derivatives are not permitted. The goal is getting AI images right the first try: in-app prompt optimization turns an idea into a refined prompt instead of retrying blindly.
 
