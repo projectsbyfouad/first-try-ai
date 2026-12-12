@@ -11,10 +11,10 @@ Deploy **First Try AI**—personal AI image generation with in-app prompt optimi
 
 ## Before you deploy
 
-You need at least one provider API key:
+The app **starts without API keys** in read-only mode: users can log in (if `APP_PASSWORD` is set) and browse existing gallery, chats, and collections. To generate images or save edits, set at least one key:
 
 - `OPENAI_API_KEY` and/or `GEMINI_API_KEY`
-- `TEXT_PROVIDER` = `google` or `openai`
+- `TEXT_PROVIDER` = `google` or `openai` (only matters once keys are present)
 
 ## Volume is mandatory
 

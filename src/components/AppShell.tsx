@@ -33,7 +33,7 @@ export function AppShell() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { theme, toggle } = useTheme();
-  const { textProvider, vendors } = useConfig();
+  const { textProvider, vendors, readOnly } = useConfig();
   const [recentChats, setRecentChats] = useState<{ id: string; title: string; updated: string }[]>([]);
 
   // The shell owns the shared recent-chat list because it remains visible on
@@ -73,8 +73,14 @@ export function AppShell() {
             even when the user is already on the chat route. */}
         <button
           type="button"
+          disabled={readOnly}
+          title={
+            readOnly
+              ? "Add OPENAI_API_KEY or GEMINI_API_KEY on the server to start new chats"
+              : undefined
+          }
           onClick={() => navigate(`/chat?new=${Date.now()}`)}
-          className="btn-primary mx-3 mb-4 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm"
+          className="btn-primary mx-3 mb-4 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50"
         >
           <IconPlus size={16} stroke={1.75} />
           New chat
@@ -198,6 +204,16 @@ export function AppShell() {
             </button>
           </div>
         </header>
+        {readOnly ? (
+          <div
+            className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-ink"
+            role="status"
+          >
+            Read-only: browse gallery, chats, and collections. Add{" "}
+            <code className="text-xs">OPENAI_API_KEY</code> and/or{" "}
+            <code className="text-xs">GEMINI_API_KEY</code> in Railway to generate or edit.
+          </div>
+        ) : null}
         <Outlet />
       </div>
     </div>

@@ -7,6 +7,9 @@ export type AppConfig = {
   textProvider: "google" | "openai";
   vendors: { openai: boolean; google: boolean };
   models: PublicModel[];
+  /** Server has no provider API keys; generation and edits return 503. */
+  readOnly: boolean;
+  generationEnabled: boolean;
 };
 
 // A usable fallback lets local previews render before the API responds. The
@@ -15,6 +18,8 @@ const fallback: AppConfig = {
   textProvider: "google",
   vendors: { openai: true, google: true },
   models: [...MODELS],
+  readOnly: false,
+  generationEnabled: true,
 };
 
 const ConfigContext = createContext<AppConfig>(fallback);
@@ -38,6 +43,8 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
           models: MODELS.filter((m) =>
             (data.models ?? []).some((listed) => listed.id === m.id && ids.has(listed.id as ModelId))
           ),
+          readOnly: Boolean(data.readOnly),
+          generationEnabled: data.generationEnabled !== false && !data.readOnly,
         });
       })
       .catch(() => {

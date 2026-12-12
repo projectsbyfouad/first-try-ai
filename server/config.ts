@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 // Environment parsing is centralized so invalid provider choices fail at
-// startup instead of producing confusing errors only when a request runs.
+// startup when keys exist; missing keys enable read-only mode instead of exit.
 function num(name: string, fallback: number) {
   const raw = process.env[name];
   const n = raw ? Number(raw) : NaN;

@@ -4,6 +4,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { generationEnabled, readOnlyMode, textGenerationAvailable } from "./capabilities.ts";
 import { config, hasGemini, hasOpenai } from "./config.ts";
 import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
@@ -129,6 +130,23 @@ app.use((req, res, next) => {
   return res.status(401).send("Authentication required.");
 });
 
+// Without provider keys the app still starts so users can log in and browse
+// stored chats, collections, and images. Block mutating methods except auth.
+const READ_ONLY_POST_ALLOW = new Set(["/api/auth/login", "/api/auth/logout"]);
+
+app.use((req, res, next) => {
+  if (!readOnlyMode) return next();
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  if (req.method === "POST" && READ_ONLY_POST_ALLOW.has(req.path)) return next();
+  if (req.path.startsWith("/api/")) {
+    return res.status(503).json({
+      readOnly: true,
+      error: "Generation and editing are unavailable until OPENAI_API_KEY and/or GEMINI_API_KEY is configured.",
+    });
+  }
+  return next();
+});
+
 app.get("/health", async (_req, res) => {
   // Require all stateful dependencies to answer before reporting healthy;
   // Railway uses this route to avoid routing traffic to a partially ready app.
@@ -143,6 +161,8 @@ app.get("/health", async (_req, res) => {
       textProvider: config.textProvider,
       openai: hasOpenai,
       google: hasGemini,
+      readOnly: readOnlyMode,
+      generationEnabled,
     });
   } catch (err) {
     res.status(503).json({
@@ -170,6 +190,8 @@ app.get("/api/config", (_req, res) => {
     textProvider: config.textProvider,
     vendors: { openai: hasOpenai, google: hasGemini },
     models,
+    readOnly: readOnlyMode,
+    generationEnabled,
   });
 });
 
@@ -935,14 +957,16 @@ async function start() {
     );
   }
 
-  if (config.textProvider === "openai" && !hasOpenai) {
-    throw new Error("TEXT_PROVIDER=openai requires OPENAI_API_KEY");
-  }
-  if (config.textProvider === "google" && !hasGemini) {
-    throw new Error("TEXT_PROVIDER=google requires GEMINI_API_KEY");
-  }
-  if (!hasOpenai && !hasGemini) {
-    throw new Error("Set OPENAI_API_KEY and/or GEMINI_API_KEY for image generation");
+  if (!generationEnabled) {
+    console.warn(
+      "No OPENAI_API_KEY or GEMINI_API_KEY: running in read-only mode (browse and log in only)."
+    );
+  } else {
+    if (!textGenerationAvailable()) {
+      console.warn(
+        `TEXT_PROVIDER=${config.textProvider} has no matching API key; text/LLM features are disabled until the key is set.`
+      );
+    }
   }
 
   // Prepare persistent storage and schema before listening for requests.
@@ -954,7 +978,9 @@ async function start() {
     console.log(`First Try AI™ listening on ${config.port}`);
     console.log(`Volume: ${filesRoot()}`);
     console.log(`Text: ${config.textProvider}`);
-    console.log(`Image vendors: OpenAI=${hasOpenai} Google=${hasGemini}`);
+    console.log(
+      `Image vendors: OpenAI=${hasOpenai} Google=${hasGemini} readOnly=${readOnlyMode}`
+    );
   });
 }
 
