@@ -1,0 +1,111 @@
+First Try AI License Agreement
+Version 1.0 (2026-02-27)
+
+Copyright (c) 2026 projectsbyfouad. All rights reserved.
+
+IMPORTANT: This is not an open source license. You may use the Software as
+described below. You may not modify the Software or distribute modified copies.
+
+1. Definitions
+
+   "Software" means the First Try AI application and all source code,
+   documentation, and assets included in the official repository, including
+   releases and tagged versions published by the Licensor.
+
+   "Licensor" means the copyright holder named above and anyone expressly
+   authorized in writing to grant rights under this agreement.
+
+   "You" means an individual or legal entity exercising permissions under
+   this agreement.
+
+   "Unmodified" means the Software is used exactly as provided by the
+   Licensor, without alteration, adaptation, translation, or combination with
+   other software in a way that creates a derivative work based on the
+   Software. Configuration through environment variables and deployment
+   settings intended by the Licensor does not constitute modification.
+
+2. License grant
+
+   Subject to Your compliance with this agreement, the Licensor grants You a
+   limited, worldwide, non-exclusive, non-transferable, revocable license to:
+
+   (a) use, install, and run Unmodified copies of the Software for Your
+       personal, non-commercial purposes;
+
+   (b) deploy Unmodified copies to infrastructure You control or obtain through
+       the Licensor's official distribution channels (for example, the
+       Licensor's published Railway template or tagged releases from the
+       official repository); and
+
+   (c) view and retain copies of the source code solely as needed to perform
+       the activities permitted in (a) and (b).
+
+3. Prohibited activities
+
+   Except as expressly allowed in Section 2, You must not:
+
+   (a) modify, adapt, translate, or create derivative works based on the
+       Software;
+
+   (b) merge the Software into another product or replace substantial portions
+       of the Software with different implementations;
+
+   (c) distribute, publish, sublicense, sell, rent, or otherwise make available
+       any modified or derivative version of the Software;
+
+   (d) remove or obscure copyright, trademark, or license notices;
+
+   (e) use the Software for commercial purposes or offer it as a service to
+       third parties, unless the Licensor grants You separate written
+       permission; or
+
+   (f) use the Software in violation of applicable law or third-party terms
+       (including API provider terms for image and text models).
+
+4. No implied rights
+
+   The Licensor reserves all rights not expressly granted. No patent,
+   trademark, or other intellectual property rights are granted except as
+   stated in Section 2.
+
+5. Third-party components
+
+   The Software may depend on third-party packages under their own licenses.
+   Those components remain governed by their respective licenses. This
+   agreement applies only to the First Try AI Software as a whole.
+
+6. Disclaimer of warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
+   FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. THE LICENSOR DOES NOT
+   WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE OR UNINTERRUPTED.
+
+7. Limitation of liability
+
+   TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE LICENSOR WILL NOT BE LIABLE FOR
+   ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR
+   ANY LOSS OF DATA, PROFITS, OR REVENUE, ARISING FROM OR RELATED TO YOUR USE
+   OF THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. THE
+   LICENSOR'S TOTAL LIABILITY FOR ANY CLAIM ARISING UNDER THIS AGREEMENT WILL
+   NOT EXCEED ONE HUNDRED U.S. DOLLARS (US $100).
+
+8. Termination
+
+   This license terminates automatically if You breach Section 3. Upon
+   termination, You must stop using the Software and destroy copies in Your
+   possession. Sections 3 through 7 survive termination.
+
+9. Changes and permissions
+
+   The Licensor may publish updated versions of this agreement for future
+   releases. Use of a release is governed by the license text shipped with or
+   referenced by that release.
+
+   For permissions not covered here (including commercial use or modification),
+   contact the Licensor for a separate written agreement.
+
+10. Acceptance
+
+    By using, copying, or deploying the Software, You agree to this agreement.
+    If You do not agree, do not use the Software.
