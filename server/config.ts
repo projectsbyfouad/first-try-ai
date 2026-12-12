@@ -23,8 +23,8 @@ export const config = {
   redisUrl: process.env.REDIS_URL ?? process.env.REDIS_PRIVATE_URL ?? "",
   volumePath: process.env.RAILWAY_VOLUME_MOUNT_PATH ?? process.env.VOLUME_PATH ?? "./data",
   appPassword: process.env.APP_PASSWORD ?? "",
-  /** Hex-encoded ML-DSA-44 secret key for session cookie signatures (required in production when APP_PASSWORD is set). */
-  sessionMlDsaSecretKeyHex: process.env.SESSION_ML_DSA_SECRET_KEY?.trim() ?? "",
+  /** Optional 32-byte session HMAC secret (hex). When unset, a key is stored on the volume. */
+  sessionSecretHex: process.env.SESSION_SECRET?.trim() ?? "",
   textProvider: textProvider(),
   openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? "",
   geminiApiKey:

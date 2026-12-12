@@ -17,11 +17,11 @@ import {
   summarizeChatTitle,
 } from "./ai.ts";
 import {
-  initSessionSigning,
+  initSessionAuth,
   SESSION_SIGNATURE_PATTERN,
   signSessionTimestamp,
   verifySessionTimestamp,
-} from "./session-signing.ts";
+} from "./session-auth.ts";
 import { assertTlsGroupsSupported } from "./tls.ts";
 
 const app = express();
@@ -918,7 +918,6 @@ async function start() {
   // Fail fast on missing infrastructure or provider credentials rather than
   // accepting traffic that cannot persist chats or complete generation flows.
   assertTlsGroupsSupported();
-  initSessionSigning();
 
   if (!config.databaseUrl) throw new Error("DATABASE_URL is required");
   if (!config.redisUrl) throw new Error("REDIS_URL is required");
@@ -930,7 +929,10 @@ async function start() {
     !process.env.RAILWAY_VOLUME_MOUNT_PATH &&
     !process.env.VOLUME_PATH
   ) {
-    throw new Error("Persistent image storage is required on Railway. Attach a volume or set VOLUME_PATH.");
+    throw new Error(
+      "A persistent volume is required on Railway. Generated images (and the login session key when APP_PASSWORD is set) " +
+        "are stored on the volume; without it, files are lost on every restart. Attach a volume at /data or set VOLUME_PATH."
+    );
   }
 
   if (config.textProvider === "openai" && !hasOpenai) {
@@ -945,6 +947,7 @@ async function start() {
 
   // Prepare persistent storage and schema before listening for requests.
   await ensureVolume();
+  await initSessionAuth();
   await migrate();
 
   app.listen(config.port, "0.0.0.0", () => {

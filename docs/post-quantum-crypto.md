@@ -1,6 +1,8 @@
 # Post-quantum cryptography
 
-This app prefers **hybrid ML-KEM** key exchange and **ML-DSA** signatures. Classical public-key algorithms are limited to **NIST P-384** and **RSA-3072+** as stopgaps where post-quantum options are not yet available from a peer or platform.
+This app **prefers hybrid ML-KEM key exchange** on the wire (TLS 1.3). Classical public-key algorithms are limited to **NIST P-384** and **RSA-3072+** as stopgaps where post-quantum options are not yet available from a peer or platform.
+
+**Session cookies** use **HMAC-SHA256** with a random secret (stored on the attached volume or optional `SESSION_SECRET`) so Railway template deploys only need `APP_PASSWORD`—not a separate PQ signing key. That is a deliberate ease-of-use tradeoff: transport is PQ-oriented where Node and peers support it; login state remains strong symmetric authentication.
 
 ## In application code
 
@@ -9,7 +11,7 @@ This app prefers **hybrid ML-KEM** key exchange and **ML-DSA** signatures. Class
 | Outbound HTTPS (`server/providers.ts`) | TLS 1.3, `TLS_GROUPS` default `X25519MLKEM768:P-384` via undici |
 | Postgres (`server/db.ts`) | TLS 1.3 with same groups; `rejectUnauthorized: true`; optional `DATABASE_SSL_CA` |
 | Redis (`server/redis.ts`) | Same when `REDIS_URL` uses `rediss://`; optional `REDIS_SSL_CA` |
-| Session cookies | ML-DSA-44 (`SESSION_ML_DSA_SECRET_KEY`), not HMAC |
+| Session cookies | HMAC-SHA256 (`server/session-auth.ts`), secret on volume or `SESSION_SECRET` |
 
 Ingress TLS (browser → Railway) and managed-database certificate algorithms are configured on **Railway** or your CDN. Use `npm run pq:tls-inventory` to record what peers negotiate.
 
@@ -18,27 +20,21 @@ Ingress TLS (browser → Railway) and managed-database certificate algorithms ar
 | Variable | Purpose |
 | --- | --- |
 | `TLS_GROUPS` | Override OpenSSL group order (default hybrid ML-KEM, then P-384) |
-| `SESSION_ML_DSA_SECRET_KEY` | Hex ML-DSA-44 secret key (required in production when `APP_PASSWORD` is set) |
+| `APP_PASSWORD` | Optional shared login password |
+| `SESSION_SECRET` | Optional 64-char hex HMAC key; otherwise auto-created under `.secrets/` on the volume |
 | `DATABASE_SSL_CA` / `DATABASE_SSL_CA_FILE` | PEM trust anchor for Railway Postgres |
 | `REDIS_SSL_CA` / `REDIS_SSL_CA_FILE` | PEM trust anchor for TLS Redis |
 
-Generate a session key:
-
-```bash
-npm run pq:generate-session-key
-```
-
 ## SSH (GitHub mirroring)
 
-Copy `.ssh/config.example` into `~/.ssh/config` (or merge its stanzas). Prefer **`mlkem768x25519-sha256`** for key exchange. Use **ML-DSA** / platform-supported PQ host-key algorithms when your OpenSSH and GitHub both support them; until then, document any RSA-3072 or P-384 stopgaps explicitly.
+Copy `.ssh/config.example` into `~/.ssh/config` (or merge its stanzas). Prefer **`mlkem768x25519-sha256`** for key exchange when your OpenSSH and GitHub support it.
 
 ## Node.js runtime
 
-Hybrid **X25519MLKEM768** requires **Node 22+** linked against **OpenSSL 3.5+**. Startup calls `assertTlsGroupsSupported()` so unsupported runtimes fail fast. If a dependency only offers classical endpoints, temporarily set `TLS_GROUPS=P-384` (stopgap) or add `X25519` while migrating that peer.
+Hybrid **X25519MLKEM768** requires **Node 22+** linked against **OpenSSL 3.5+**. Startup calls `assertTlsGroupsSupported()` so unsupported runtimes fail fast.
 
-## Platform checklist (Railway)
+## Railway template note
 
-1. Confirm production edge certificates use **ML-DSA**, **RSA-3072**, or **P-384** (reissue if currently RSA-2048 / P-256).
-2. Download Postgres (and Redis) CA PEMs into `DATABASE_SSL_CA` / `REDIS_SSL_CA`.
-3. Set `SESSION_ML_DSA_SECRET_KEY` before enabling `APP_PASSWORD`.
-4. Re-run `npm run pq:tls-inventory` after deploy and archive JSON output for compliance records.
+The template must include a **volume** on the web service at `/data`—not optional. Without it the app will not start on Railway, and even if it did, **images would not survive** a restart or redeploy. Postgres only stores metadata and chat state; image bytes are on disk.
+
+When `APP_PASSWORD` is set, the first boot also creates `.secrets/session-hmac.key` on that same volume. Deleting or replacing the volume wipes images and forces everyone to log in again (new session key).

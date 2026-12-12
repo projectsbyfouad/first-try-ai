@@ -14,11 +14,9 @@
     "test": "vitest run",
     "start": "tsx server/index.ts",
     "preview": "vite preview",
-    "pq:generate-session-key": "tsx scripts/generate-session-ml-dsa-key.ts",
     "pq:tls-inventory": "tsx scripts/tls-inventory.ts"
   },
   "dependencies": {
-    "@noble/post-quantum": "^0.8.0",
     "@tabler/icons-react": "^3.53.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

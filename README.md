@@ -33,15 +33,15 @@ npm run dev
 1. Create a project and deploy this repo as a service (Railpack uses `npm run build` then `npm start`).
 2. Add a **Postgres** database. In the web service, set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`.
 3. Add a **Redis** database. Set `REDIS_URL` to `${{Redis.REDIS_URL}}` (or the private URL if the service is on the same private network).
-4. Attach a **volume** to the web service with mount path `/data`. Railway also injects `RAILWAY_VOLUME_MOUNT_PATH`. Images are written under `/data/images` and served at `/files/images/...`.
+4. **Required on Railway:** attach a **volume** to the web service with mount path `/data`. Railway also injects `RAILWAY_VOLUME_MOUNT_PATH`. The app refuses to start without it—ephemeral disk would drop **generated images** on every restart or redeploy. Images live under `/data/images` (served at `/files/images/...`); optional password protection also stores a small session key at `/data/.secrets/`.
 5. Set **API keys and text vendor** on the web service:
    - `TEXT_PROVIDER` — `google` or `openai` (which LLM writes/optimizes prompts)
    - `OPENAI_API_KEY` — required for GPT Image 2.6 Flare/Sunburst, and if `TEXT_PROVIDER=openai`
    - `GEMINI_API_KEY` — required for Nano Banana 2.1 / 2 Lite, and if `TEXT_PROVIDER=google`
    Set both keys to use Google and OpenAI image models in the same run.
 6. Optional: `OPENAI_RPM` (default 20), `GEMINI_RPM` (default 20). Railway sets `PORT`.
-7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset to disable password protection. When `APP_PASSWORD` is set in production, also set `SESSION_ML_DSA_SECRET_KEY` from `npm run pq:generate-session-key` (sessions use ML-DSA-44, not HMAC).
-8. Post-quantum TLS and signing: see [docs/post-quantum-crypto.md](docs/post-quantum-crypto.md). Outbound API traffic uses TLS 1.3 with hybrid **X25519MLKEM768** when the runtime supports it. Set `DATABASE_SSL_CA` / `REDIS_SSL_CA` for verified TLS to managed databases.
+7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset for a public template-style deploy. With a password, a session signing key is created automatically on the same `/data` volume (`.secrets/session-hmac.key`). Advanced: set `SESSION_SECRET` (64 hex chars) in variables instead of using the file.
+8. Post-quantum **transport**: see [docs/post-quantum-crypto.md](docs/post-quantum-crypto.md). Outbound API traffic uses TLS 1.3 with hybrid **X25519MLKEM768** when the runtime supports it. Set `DATABASE_SSL_CA` / `REDIS_SSL_CA` if managed DB TLS requires a custom CA.
 
 **Node.js ≥ 22** is required for hybrid ML-KEM in TLS.
 
