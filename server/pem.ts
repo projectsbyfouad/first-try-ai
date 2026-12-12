@@ -21,3 +21,18 @@ export function loadRedisCaPem(): string | undefined {
   if (file && existsSync(file)) return readFileSync(file, "utf8");
   return undefined;
 }
+
+/**
+ * Railway Postgres and Redis use private CAs that are not in the public trust
+ * store. Default to tls encryption without hostname verification unless a PEM
+ * anchor is configured (postgres-ssl verify-full) or an env override is set.
+ */
+export function rejectUnauthorizedForManagedTls(
+  ca: string | undefined,
+  overrideEnvName: string
+): boolean {
+  const raw = process.env[overrideEnvName]?.trim().toLowerCase();
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return Boolean(ca);
+}

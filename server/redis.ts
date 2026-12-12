@@ -1,12 +1,13 @@
 import Redis from "ioredis";
 import { config } from "./config.ts";
-import { loadRedisCaPem } from "./pem.ts";
+import { loadRedisCaPem, rejectUnauthorizedForManagedTls } from "./pem.ts";
 import { tlsConnectOptions } from "./tls.ts";
 
 function redisTlsOptions() {
   const ca = loadRedisCaPem();
+  const rejectUnauthorized = rejectUnauthorizedForManagedTls(ca, "REDIS_SSL_REJECT_UNAUTHORIZED");
   return tlsConnectOptions({
-    rejectUnauthorized: true,
+    rejectUnauthorized,
     ...(ca ? { ca } : {}),
   });
 }

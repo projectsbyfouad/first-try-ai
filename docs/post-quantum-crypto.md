@@ -9,7 +9,7 @@ This app **prefers hybrid ML-KEM key exchange** on the wire (TLS 1.3). Classical
 | Surface | Policy |
 | --- | --- |
 | Outbound HTTPS (`server/providers.ts`) | TLS 1.3, `TLS_GROUPS` default `X25519MLKEM768:P-384` via undici |
-| Postgres (`server/db.ts`) | TLS 1.3 with same groups; `rejectUnauthorized: true`; optional `DATABASE_SSL_CA` |
+| Postgres (`server/db.ts`) | TLS 1.3 with same groups; verifies the server cert when `DATABASE_SSL_CA` is set (Railway default: encrypt only, like `sslmode=require`) |
 | Redis (`server/redis.ts`) | Same when `REDIS_URL` uses `rediss://`; optional `REDIS_SSL_CA` |
 | Session cookies | HMAC-SHA256 (`server/session-auth.ts`), secret on volume or `SESSION_SECRET` |
 
@@ -22,8 +22,10 @@ Ingress TLS (browser → Railway) and managed-database certificate algorithms ar
 | `TLS_GROUPS` | Override OpenSSL group order (default hybrid ML-KEM, then P-384) |
 | `APP_PASSWORD` | Optional shared login password |
 | `SESSION_SECRET` | Optional 64-char hex HMAC key; otherwise auto-created under `.secrets/` on the volume |
-| `DATABASE_SSL_CA` / `DATABASE_SSL_CA_FILE` | PEM trust anchor for Railway Postgres |
+| `DATABASE_SSL_CA` / `DATABASE_SSL_CA_FILE` | PEM trust anchor for Railway Postgres (`verify-full`) |
+| `DATABASE_SSL_REJECT_UNAUTHORIZED` | Force `true`/`false`; default verifies only when a CA is set |
 | `REDIS_SSL_CA` / `REDIS_SSL_CA_FILE` | PEM trust anchor for TLS Redis |
+| `REDIS_SSL_REJECT_UNAUTHORIZED` | Same as Postgres override for Redis TLS |
 
 ## SSH (GitHub mirroring)
 
