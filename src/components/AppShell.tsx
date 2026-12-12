@@ -33,7 +33,7 @@ export function AppShell() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { theme, toggle } = useTheme();
-  const { textProvider, vendors, readOnly } = useConfig();
+  const { textProvider, vendors, readOnly, providerKeysConfigured, passwordProtectionEnabled } = useConfig();
   const [recentChats, setRecentChats] = useState<{ id: string; title: string; updated: string }[]>([]);
 
   // The shell owns the shared recent-chat list because it remains visible on
@@ -209,9 +209,18 @@ export function AppShell() {
             className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-ink"
             role="status"
           >
-            Read-only: browse gallery, chats, and collections. Add{" "}
-            <code className="text-xs">OPENAI_API_KEY</code> and/or{" "}
-            <code className="text-xs">GEMINI_API_KEY</code> in Railway to generate or edit.
+            {providerKeysConfigured && !passwordProtectionEnabled ? (
+              <>
+                Read-only: API keys are set but <code className="text-xs">APP_PASSWORD</code> is missing on the
+                server. Set a password in Railway so only logged-in users can generate images.
+              </>
+            ) : (
+              <>
+                Read-only: browse gallery, chats, and collections. Add{" "}
+                <code className="text-xs">OPENAI_API_KEY</code> and/or <code className="text-xs">GEMINI_API_KEY</code>{" "}
+                to generate, and <code className="text-xs">APP_PASSWORD</code> to protect your API usage.
+              </>
+            )}
           </div>
         ) : null}
         <Outlet />

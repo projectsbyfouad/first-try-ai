@@ -40,7 +40,7 @@ npm run dev
    - `GEMINI_API_KEY` — required for Nano Banana 2.1 / 2 Lite, and if `TEXT_PROVIDER=google`
    Set both keys to use Google and OpenAI image models in the same run.
 6. Optional: `OPENAI_RPM` (default 20), `GEMINI_RPM` (default 20). Railway sets `PORT`.
-7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset for a public template-style deploy. With a password, a session signing key is created automatically on the same `/data` volume (`.secrets/session-hmac.key`). Advanced: set `SESSION_SECRET` (64 hex chars) in variables instead of using the file.
+7. **`APP_PASSWORD` is required on Railway when API keys are set.** Generation and edits are disabled without it so strangers cannot spend your OpenAI/Google credits. The server protects the UI, API, and generated files; `/health` remains open for Railway health checks. Without API keys, you may omit `APP_PASSWORD` for read-only browsing. A session signing key is created automatically on `/data` (`.secrets/session-hmac.key`). Advanced: set `SESSION_SECRET` (64 hex chars) instead of the file.
 8. Post-quantum **transport**: see [docs/post-quantum-crypto.md](docs/post-quantum-crypto.md). Outbound API traffic uses TLS 1.3 with hybrid **X25519MLKEM768** when the runtime supports it. Railway Postgres uses a private CA—connections work without extra config; optional `DATABASE_SSL_CA` (export from the Postgres service) enables strict certificate verification.
 
 **Node.js ≥ 22** is required for hybrid ML-KEM in TLS.

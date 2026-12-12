@@ -11,16 +11,17 @@ Deploy **First Try AI**—personal AI image generation with in-app prompt optimi
 
 ## Before you deploy
 
-The app **starts without API keys** in read-only mode: users can log in (if `APP_PASSWORD` is set) and browse existing gallery, chats, and collections. To generate images or save edits, set at least one key:
+The app **starts without API keys** in read-only mode (browse gallery, chats, collections). To **generate images**, configure **both**:
 
 - `OPENAI_API_KEY` and/or `GEMINI_API_KEY`
-- `TEXT_PROVIDER` = `google` or `openai` (only matters once keys are present)
+- **`APP_PASSWORD`** — required whenever keys are present (on Railway the app will not start with keys but no password)
+- `TEXT_PROVIDER` = `google` or `openai`
 
 ## Volume is mandatory
 
 Do not publish or deploy this stack without a volume on the web service. The server **exits on startup** if Railway has no volume mount. Image files are not kept in Postgres; they live under `/data/images`. Without persistent disk, every restart would leave broken image links.
 
-Optional `APP_PASSWORD` adds a login screen. Session signing uses a small file on the **same** `/data` volume—no extra secrets to generate.
+`APP_PASSWORD` adds a login screen and is **mandatory** if API keys are set. Session signing uses a small file on the **same** `/data` volume—no extra secrets to generate.
 
 ## Optional variables
 

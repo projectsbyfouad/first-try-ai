@@ -4,7 +4,14 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generationEnabled, readOnlyMode, textGenerationAvailable } from "./capabilities.ts";
+import {
+  clientGenerationEnabled,
+  passwordProtectionEnabled,
+  providerKeysConfigured,
+  readOnlyBlockedMessage,
+  readOnlyMode,
+  textGenerationAvailable,
+} from "./capabilities.ts";
 import { config, hasGemini, hasOpenai } from "./config.ts";
 import { migrate, pingDb, pool } from "./db.ts";
 import { IMAGE_MODELS } from "./models.ts";
@@ -141,7 +148,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/")) {
     return res.status(503).json({
       readOnly: true,
-      error: "Generation and editing are unavailable until OPENAI_API_KEY and/or GEMINI_API_KEY is configured.",
+      error: readOnlyBlockedMessage(),
     });
   }
   return next();
@@ -162,7 +169,9 @@ app.get("/health", async (_req, res) => {
       openai: hasOpenai,
       google: hasGemini,
       readOnly: readOnlyMode,
-      generationEnabled,
+      generationEnabled: clientGenerationEnabled,
+      providerKeysConfigured,
+      passwordProtectionEnabled,
     });
   } catch (err) {
     res.status(503).json({
@@ -191,7 +200,9 @@ app.get("/api/config", (_req, res) => {
     vendors: { openai: hasOpenai, google: hasGemini },
     models,
     readOnly: readOnlyMode,
-    generationEnabled,
+    generationEnabled: clientGenerationEnabled,
+    providerKeysConfigured,
+    passwordProtectionEnabled,
   });
 });
 
@@ -957,16 +968,21 @@ async function start() {
     );
   }
 
-  if (!generationEnabled) {
+  if (providerKeysConfigured && !passwordProtectionEnabled) {
+    const passwordMsg =
+      "APP_PASSWORD is required when OPENAI_API_KEY or GEMINI_API_KEY is set so only logged-in users can generate images.";
+    if (process.env.RAILWAY_ENVIRONMENT || process.env.NODE_ENV === "production") {
+      throw new Error(passwordMsg);
+    }
+    console.warn(`${passwordMsg} Running in read-only mode until APP_PASSWORD is set.`);
+  } else if (!providerKeysConfigured) {
     console.warn(
       "No OPENAI_API_KEY or GEMINI_API_KEY: running in read-only mode (browse and log in only)."
     );
-  } else {
-    if (!textGenerationAvailable()) {
-      console.warn(
-        `TEXT_PROVIDER=${config.textProvider} has no matching API key; text/LLM features are disabled until the key is set.`
-      );
-    }
+  } else if (!textGenerationAvailable()) {
+    console.warn(
+      `TEXT_PROVIDER=${config.textProvider} has no matching API key; text/LLM features are disabled until the key is set.`
+    );
   }
 
   // Prepare persistent storage and schema before listening for requests.
@@ -979,7 +995,7 @@ async function start() {
     console.log(`Volume: ${filesRoot()}`);
     console.log(`Text: ${config.textProvider}`);
     console.log(
-      `Image vendors: OpenAI=${hasOpenai} Google=${hasGemini} readOnly=${readOnlyMode}`
+      `Image vendors: OpenAI=${hasOpenai} Google=${hasGemini} generation=${clientGenerationEnabled}`
     );
   });
 }
