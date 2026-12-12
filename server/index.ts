@@ -1,6 +1,6 @@
 import express from "express";
 import cors from "cors";
-import { createHmac, createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,13 @@ import {
   optimizePrompt,
   summarizeChatTitle,
 } from "./ai.ts";
+import {
+  initSessionSigning,
+  SESSION_SIGNATURE_PATTERN,
+  signSessionTimestamp,
+  verifySessionTimestamp,
+} from "./session-signing.ts";
+import { assertTlsGroupsSupported } from "./tls.ts";
 
 const app = express();
 // Express trusts the hosting proxy for client IP/protocol information, parses
@@ -49,12 +56,6 @@ function imageIdFromStoredUrl(url: unknown): string | null {
 const SESSION_COOKIE = "first_try_session";
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 
-// Sign only the issue timestamp; verification can be stateless while still
-// rejecting altered cookies using a constant-time comparison.
-function sessionSignature(timestamp: string) {
-  return createHmac("sha256", config.appPassword).update(timestamp).digest("hex");
-}
-
 function hasValidSession(req: express.Request) {
   // With no configured password, treat the app as intentionally public.
   // Otherwise validate cookie shape, age, and signature before allowing access.
@@ -68,7 +69,7 @@ function hasValidSession(req: express.Request) {
   if (!cookie) return false;
 
   const [timestamp, signature, extra] = cookie.split(".");
-  if (!timestamp || !signature || extra || !/^\d+$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)) {
+  if (!timestamp || !signature || extra || !/^\d+$/.test(timestamp) || !SESSION_SIGNATURE_PATTERN.test(signature)) {
     return false;
   }
   const issuedAt = Number(timestamp);
@@ -76,9 +77,7 @@ function hasValidSession(req: express.Request) {
   if (!Number.isSafeInteger(issuedAt) || issuedAt > now || now - issuedAt > SESSION_MAX_AGE_SECONDS) {
     return false;
   }
-  const expected = Buffer.from(sessionSignature(timestamp), "hex");
-  const received = Buffer.from(signature, "hex");
-  return timingSafeEqual(expected, received);
+  return verifySessionTimestamp(timestamp, signature);
 }
 
 function setSessionCookie(res: express.Response, value: string, maxAge: number) {
@@ -107,7 +106,7 @@ app.post("/api/auth/login", (req, res) => {
     return res.status(401).json({ error: "Incorrect password." });
   }
   const timestamp = String(Math.floor(Date.now() / 1000));
-  setSessionCookie(res, `${timestamp}.${sessionSignature(timestamp)}`, SESSION_MAX_AGE_SECONDS);
+  setSessionCookie(res, `${timestamp}.${signSessionTimestamp(timestamp)}`, SESSION_MAX_AGE_SECONDS);
   res.json({ authenticated: true });
 });
 
@@ -918,6 +917,9 @@ app.use((req, res, next) => {
 async function start() {
   // Fail fast on missing infrastructure or provider credentials rather than
   // accepting traffic that cannot persist chats or complete generation flows.
+  assertTlsGroupsSupported();
+  initSessionSigning();
+
   if (!config.databaseUrl) throw new Error("DATABASE_URL is required");
   if (!config.redisUrl) throw new Error("REDIS_URL is required");
   // Railway's writable container layer is temporary. Require an explicit

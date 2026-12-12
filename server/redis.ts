@@ -1,11 +1,24 @@
 import Redis from "ioredis";
 import { config } from "./config.ts";
+import { loadRedisCaPem } from "./pem.ts";
+import { tlsConnectOptions } from "./tls.ts";
+
+function redisTlsOptions() {
+  const ca = loadRedisCaPem();
+  return tlsConnectOptions({
+    rejectUnauthorized: true,
+    ...(ca ? { ca } : {}),
+  });
+}
+
+const usesTls = /^rediss:/i.test(config.redisUrl);
 
 // Redis backs the cross-request provider limiter, so use the configured URL
 // and a small retry budget instead of silently bypassing throttling on errors.
 export const redis = new Redis(config.redisUrl, {
   maxRetriesPerRequest: 3,
   enableReadyCheck: true,
+  ...(usesTls ? { tls: redisTlsOptions() } : {}),
 });
 
 export async function pingRedis() {

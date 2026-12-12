@@ -3,16 +3,31 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { config } from "./config.ts";
+import { loadDatabaseCaPem } from "./pem.ts";
+import { tlsConnectOptions } from "./tls.ts";
 
 // Keep one bounded connection pool for API requests. TLS is skipped only for
-// local PostgreSQL so development works without certificates.
-const ssl = /localhost|127\.0\.0\.1/.test(config.databaseUrl)
-  ? false
-  : { rejectUnauthorized: false };
+// local PostgreSQL so development works without certificates; remote pools use
+// TLS 1.3 with PQ-preferring groups and verified server certificates.
+function isLocalDatabase(url: string): boolean {
+  return /localhost|127\.0\.0\.1/.test(url);
+}
+
+function postgresSsl(url: string): false | pg.ConnectionConfig["ssl"] {
+  if (isLocalDatabase(url)) return false;
+
+  const ca = loadDatabaseCaPem();
+  return {
+    ...tlsConnectOptions({
+      rejectUnauthorized: true,
+      ...(ca ? { ca } : {}),
+    }),
+  };
+}
 
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
-  ssl,
+  ssl: postgresSsl(config.databaseUrl),
   max: 8,
 });
 

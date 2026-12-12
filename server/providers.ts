@@ -1,4 +1,6 @@
+import { fetch as undiciFetch } from "undici";
 import { getImageModel } from "./models.ts";
+import { outboundDispatcher } from "./tls.ts";
 import { withThrottle, type Provider } from "./throttle.ts";
 
 /**
@@ -7,8 +9,14 @@ import { withThrottle, type Provider } from "./throttle.ts";
  */
 export function throttledFetch(provider: Provider, url: string, init?: RequestInit) {
   // Keep all external text and image traffic behind one throttle boundary;
-  // callers should not invoke fetch directly for provider APIs.
-  return withThrottle(provider, () => fetch(url, init));
+  // callers should not invoke fetch directly for provider APIs. TLS uses TLS 1.3
+  // with hybrid ML-KEM preference via the shared undici dispatcher.
+  return withThrottle(provider, () =>
+    undiciFetch(url, {
+      ...init,
+      dispatcher: outboundDispatcher(),
+    })
+  );
 }
 
 export function openaiImageBody(modelId: string, prompt: string, size: string) {

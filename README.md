@@ -40,7 +40,10 @@ npm run dev
    - `GEMINI_API_KEY` — required for Nano Banana 2.1 / 2 Lite, and if `TEXT_PROVIDER=google`
    Set both keys to use Google and OpenAI image models in the same run.
 6. Optional: `OPENAI_RPM` (default 20), `GEMINI_RPM` (default 20). Railway sets `PORT`.
-7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset to disable password protection.
+7. Optional: set `APP_PASSWORD` to require a shared password before using the app. The server protects the UI, API, and generated files; `/health` remains accessible for Railway health checks. Leave it unset to disable password protection. When `APP_PASSWORD` is set in production, also set `SESSION_ML_DSA_SECRET_KEY` from `npm run pq:generate-session-key` (sessions use ML-DSA-44, not HMAC).
+8. Post-quantum TLS and signing: see [docs/post-quantum-crypto.md](docs/post-quantum-crypto.md). Outbound API traffic uses TLS 1.3 with hybrid **X25519MLKEM768** when the runtime supports it. Set `DATABASE_SSL_CA` / `REDIS_SSL_CA` for verified TLS to managed databases.
+
+**Node.js ≥ 22** is required for hybrid ML-KEM in TLS.
 
 Schema is applied on boot from `server/schema.sql`. Health check: `GET /health` (Postgres + Redis).
 The app also sends `noindex` directives and serves a `robots.txt` that disallows crawling.
@@ -59,6 +62,8 @@ When a release is ready for Railway:
    ```bash
    git remote add github git@github.com:projectsbyfouad/first-try-ai.git
    ```
+
+   Prefer post-quantum SSH settings in [.ssh/config.example](.ssh/config.example) (`mlkem768x25519-sha256` key exchange).
 
 3. Push the branch Railway should build (usually `main`):
 
