@@ -109,6 +109,6 @@ See [docs/post-quantum-crypto.md](docs/post-quantum-crypto.md). Outbound API tra
 
 ### Railway template
 
-For a one-click template, see [docs/TEMPLATE.md](docs/TEMPLATE.md). Publish the template from this repo after variables and the volume are documented in the template manifest.
+**One-click deploy:** [First Try AI™ on Railway](https://railway.com/deploy/first-try-aitm-image-generator). See [docs/TEMPLATE.md](docs/TEMPLATE.md) for stack details, required variables, and the volume on `/data`.
 
 The app sends `noindex` directives and serves [public/robots.txt](public/robots.txt) that disallows crawling.

@@ -1,5 +1,7 @@
 # Railway template overview
 
+**Published template:** [Deploy on Railway](https://railway.com/deploy/first-try-aitm-image-generator)
+
 Deploy **First Try AI**—source-available personal AI image generation with in-app prompt optimization. Use and deploy **unmodified** copies only, as described in [LICENSE](../LICENSE).
 
 ## What you get
