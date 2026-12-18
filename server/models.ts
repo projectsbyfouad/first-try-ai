@@ -36,6 +36,14 @@ export const IMAGE_MODELS = [
     quality: null,
     provider: "gemini" as const,
   },
+  {
+    id: "nano-banana-3",
+    vendor: "Google",
+    name: "Nano Banana 3",
+    apiId: "gemini-nano-banana-3",
+    quality: null,
+    provider: "gemini" as const,
+  },
 ] as const;
 
 export function getImageModel(id: string) {
