@@ -33,6 +33,14 @@ export const MODELS = [
     quality: null,
     provider: "gemini",
   },
+  {
+    id: "nano-banana-3",
+    vendor: "Google",
+    name: "Nano Banana 3",
+    apiId: "gemini-nano-banana-3",
+    quality: null,
+    provider: "gemini",
+  },
 ] as const;
 
 export type ModelId = (typeof MODELS)[number]["id"];
