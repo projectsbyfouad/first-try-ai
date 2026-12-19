@@ -32,12 +32,53 @@ export const pool = new pg.Pool({
   max: 8,
 });
 
+// Idle clients in the pool emit 'error' when Postgres drops or restarts a
+// connection. Logging prevents an unhandled EventEmitter error from crashing
+// the server; pg automatically replaces the broken client on the next checkout.
+pool.on("error", (err) => {
+  console.error("Unexpected PostgreSQL pool error:", err);
+});
+
+/**
+ * Execute a callback inside a PostgreSQL transaction with safe rollback and
+ * connection release. If ROLLBACK itself fails (for example after a dropped
+ * socket), the client is destroyed instead of returned to the pool in an
+ * unknown transaction state.
+ */
+export async function withTransaction<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let destroyClient = false;
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      destroyClient = true;
+    }
+    throw err;
+  } finally {
+    client.release(destroyClient);
+  }
+}
+
+// Stable 64-bit advisory lock key scoped to schema migration so concurrent
+// replicas starting at the same time serialize DDL instead of racing on
+// PostgreSQL's CREATE TABLE IF NOT EXISTS catalog inserts.
+const MIGRATION_LOCK_KEY = "7249183651024839";
+
 export async function migrate() {
   // Apply the idempotent schema at startup from the server module's own
   // location, rather than relying on the process working directory.
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const sql = await readFile(path.join(dir, "schema.sql"), "utf8");
-  await pool.query(sql);
+  await withTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [MIGRATION_LOCK_KEY]);
+    await client.query(sql);
+  });
 }
 
 export async function pingDb() {

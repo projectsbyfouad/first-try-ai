@@ -42,10 +42,33 @@ function responseError(body: any, fallback: string) {
   return body?.error?.message ?? body?.message ?? fallback;
 }
 
+function httpError(status: number, message: string): Error & { status: number } {
+  const err = new Error(message) as Error & { status: number };
+  err.status = status;
+  return err;
+}
+
+// Parse structured model output defensively so empty, non-JSON, or "null"
+// responses raise a clear domain error rather than raw SyntaxError/TypeError.
+function parseJsonObject(output: string, fallbackMessage: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    throw new Error(fallbackMessage);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(fallbackMessage);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 async function generateText(system: string, prompt: string, jsonSchema?: Record<string, unknown>) {
-  // Both providers use the same internal system/user contract. The branches
-  // adapt that contract to their APIs, then return plain text for shared parsing.
+  // Both providers use the same internal system/user contract. Verify the
+  // configured key before claiming a Redis throttle slot so missing credentials
+  // fail immediately with 503 instead of consuming rate-limit budget.
   if (config.textProvider === "openai") {
+    if (!config.openaiApiKey) throw httpError(503, "OPENAI_API_KEY is not configured");
     const response = await throttledFetch("openai", "https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -62,11 +85,18 @@ async function generateText(system: string, prompt: string, jsonSchema?: Record<
         temperature: 0.7,
       }),
     });
-    const body = await response.json();
-    if (!response.ok) throw new Error(responseError(body, "Text generation failed"));
+    const body: any = await response.json().catch(() => null);
+    if (!response.ok) {
+      const message = responseError(body, `Text generation failed (${response.status})`);
+      throw response.status === 429 ? httpError(429, message) : new Error(message);
+    }
+    if (!body || typeof body !== "object") {
+      throw new Error("The text provider returned an invalid response");
+    }
     return body.choices?.[0]?.message?.content?.trim() ?? "";
   }
 
+  if (!config.geminiApiKey) throw httpError(503, "GEMINI_API_KEY is not configured");
   const response = await throttledFetch(
     "gemini",
     "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -94,8 +124,14 @@ async function generateText(system: string, prompt: string, jsonSchema?: Record<
       }),
     }
   );
-  const body = await response.json();
-  if (!response.ok) throw new Error(responseError(body, "Text generation failed"));
+  const body: any = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = responseError(body, `Text generation failed (${response.status})`);
+    throw response.status === 429 ? httpError(429, message) : new Error(message);
+  }
+  if (!body || typeof body !== "object") {
+    throw new Error("The text provider returned an invalid response");
+  }
   const steps = body.steps ?? body.interaction?.steps ?? [];
   const output =
     body.output_text ??
@@ -127,7 +163,7 @@ export async function createSurveyQuestion(input: {
     JSON.stringify(input),
     SURVEY_RESPONSE_SCHEMA
   );
-  const parsed = JSON.parse(output);
+  const parsed = parseJsonObject(output, "The text model returned an invalid survey question");
   if (isRevision && parsed.done === true) {
     return { done: true as const };
   }
@@ -136,11 +172,12 @@ export async function createSurveyQuestion(input: {
     !parsed.question.trim() ||
     !Array.isArray(parsed.options) ||
     parsed.options.length !== 3 ||
-    parsed.options.some((option: unknown) => typeof option !== "string")
+    parsed.options.some((option: unknown) => typeof option !== "string" || !option.trim())
   ) {
     throw new Error("The text model returned an invalid survey question");
   }
-  return { done: false as const, question: parsed.question, options: parsed.options as [string, string, string] };
+  const options = parsed.options.map((option: string) => option.trim()) as [string, string, string];
+  return { done: false as const, question: parsed.question.trim(), options };
 }
 
 export async function optimizePrompt(input: {
@@ -156,7 +193,7 @@ export async function optimizePrompt(input: {
     JSON.stringify(input),
     PROMPT_RESPONSE_SCHEMA
   );
-  const parsed = JSON.parse(output);
+  const parsed = parseJsonObject(output, "The text model returned an invalid image prompt");
   if (typeof parsed.prompt !== "string" || !parsed.prompt.trim()) {
     throw new Error("The text model returned an invalid image prompt");
   }
@@ -174,7 +211,7 @@ export async function summarizeChatTitle(idea: string) {
     JSON.stringify({ idea }),
     TITLE_RESPONSE_SCHEMA
   );
-  const parsed = JSON.parse(output);
+  const parsed = parseJsonObject(output, "The text model returned an invalid chat title");
   if (typeof parsed.title !== "string" || !parsed.title.trim()) {
     throw new Error("The text model returned an invalid chat title");
   }
@@ -200,7 +237,7 @@ export async function generateIdeas(input: {
     }),
     IDEAS_RESPONSE_SCHEMA
   );
-  const parsed = JSON.parse(output);
+  const parsed = parseJsonObject(output, "The text model returned an invalid ideas list");
   if (!Array.isArray(parsed.prompts)) {
     throw new Error("The text model returned an invalid ideas list");
   }
@@ -233,10 +270,10 @@ export async function generateImage(input: {
   // Resolve and validate the model before branching to provider-specific
   // payloads, then persist successful bytes through the shared storage layer.
   const model = getImageModel(input.modelId);
-  if (!model) throw new Error(`Unknown image model: ${input.modelId}`);
+  if (!model) throw httpError(400, `Unknown image model: ${input.modelId}`);
 
   if (model.provider === "openai") {
-    if (!config.openaiApiKey) throw new Error("OPENAI_API_KEY is not configured");
+    if (!config.openaiApiKey) throw httpError(503, "OPENAI_API_KEY is not configured");
     const response = await throttledFetch("openai", "https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: {
@@ -252,9 +289,12 @@ export async function generateImage(input: {
         n: 1,
       }),
     });
-    const body = await response.json();
-    if (!response.ok) throw new Error(responseError(body, "Image generation failed"));
-    const image = body.data?.[0];
+    const body: any = await response.json().catch(() => null);
+    if (!response.ok) {
+      const message = responseError(body, `Image generation failed (${response.status})`);
+      throw response.status === 429 ? httpError(429, message) : new Error(message);
+    }
+    const image = body?.data?.[0];
     if (!image?.b64_json) throw new Error("The image provider returned no image data");
     const saved = await saveGeneratedImage({
       buffer: Buffer.from(image.b64_json, "base64"),
@@ -268,13 +308,18 @@ export async function generateImage(input: {
     return { ...saved, modelId: model.id };
   }
 
-  if (!config.geminiApiKey) throw new Error("GEMINI_API_KEY is not configured");
+  if (!config.geminiApiKey) throw httpError(503, "GEMINI_API_KEY is not configured");
+  // Pass the Gemini API key in a request header rather than the URL query
+  // string so transport errors or proxy logs cannot expose credentials.
   const response = await throttledFetch(
     "gemini",
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.apiId)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.apiId)}:generateContent`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.geminiApiKey,
+      },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: input.prompt }] }],
         generationConfig: {
@@ -284,9 +329,12 @@ export async function generateImage(input: {
       }),
     }
   );
-  const body = await response.json();
-  if (!response.ok) throw new Error(responseError(body, "Image generation failed"));
-  const image = body.candidates?.[0]?.content?.parts?.find((part: any) => part.inlineData);
+  const body: any = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = responseError(body, `Image generation failed (${response.status})`);
+    throw response.status === 429 ? httpError(429, message) : new Error(message);
+  }
+  const image = body?.candidates?.[0]?.content?.parts?.find((part: any) => part.inlineData);
   if (!image?.inlineData?.data) throw new Error("The image provider returned no image data");
   const saved = await saveGeneratedImage({
     buffer: Buffer.from(image.inlineData.data, "base64"),

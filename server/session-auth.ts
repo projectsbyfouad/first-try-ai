@@ -5,8 +5,8 @@
  * APP_PASSWORD. Transport security still prefers post-quantum hybrid TLS in
  * server/tls.ts.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { config } from "./config.ts";
 import { filesRoot } from "./storage.ts";
@@ -16,6 +16,18 @@ const SESSION_SECRET_BYTES = 32;
 const SESSION_SECRET_FILE = path.join(".secrets", "session-hmac.key");
 
 let hmacKey: Buffer | undefined;
+
+function hasFsErrorCode(err: unknown, code: string): boolean {
+  return Boolean(err && typeof err === "object" && "code" in err && err.code === code);
+}
+
+async function readValidatedSecretFile(secretPath: string): Promise<Buffer> {
+  const existing = await readFile(secretPath);
+  if (existing.length === SESSION_SECRET_BYTES) return existing;
+  throw new Error(
+    `Invalid session secret at ${secretPath} (expected ${SESSION_SECRET_BYTES} bytes). Delete the file to regenerate.`
+  );
+}
 
 async function loadOrCreateHmacKey(): Promise<Buffer> {
   const fromEnv = config.sessionSecretHex;
@@ -29,22 +41,36 @@ async function loadOrCreateHmacKey(): Promise<Buffer> {
   const secretPath = path.join(filesRoot(), SESSION_SECRET_FILE);
   const secretDir = path.dirname(secretPath);
   try {
-    const existing = await readFile(secretPath);
-    if (existing.length === SESSION_SECRET_BYTES) return existing;
-    throw new Error(
-      `Invalid session secret at ${secretPath} (expected ${SESSION_SECRET_BYTES} bytes). Delete the file to regenerate.`
-    );
+    return await readValidatedSecretFile(secretPath);
   } catch (err) {
-    if (err && typeof err === "object" && "code" in err && err.code !== "ENOENT") {
+    // Only proceed to create a new key when the file is genuinely absent;
+    // rethrow corrupted-length errors and filesystem permission failures so
+    // an invalid key is never silently overwritten.
+    if (!hasFsErrorCode(err, "ENOENT")) {
       throw err;
     }
   }
 
   await mkdir(secretDir, { recursive: true, mode: 0o700 });
   const key = randomBytes(SESSION_SECRET_BYTES);
-  await writeFile(secretPath, key, { mode: 0o600 });
-  console.log("Created session HMAC key on volume (.secrets/session-hmac.key).");
-  return key;
+  // Write the full 32 bytes to a unique temp file and hard-link it into place
+  // atomically. If another replica wins the startup race, link() fails with
+  // EEXIST without overwriting their key and without exposing a 0-byte file,
+  // so we read and share the winner's key instead of diverging across replicas.
+  const tmpPath = path.join(secretDir, `.session-hmac.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tmpPath, key, { mode: 0o600, flag: "wx" });
+    await link(tmpPath, secretPath);
+    console.log("Created session HMAC key on volume (.secrets/session-hmac.key).");
+    return key;
+  } catch (err) {
+    if (hasFsErrorCode(err, "EEXIST")) {
+      return await readValidatedSecretFile(secretPath);
+    }
+    throw err;
+  } finally {
+    await unlink(tmpPath).catch(() => {});
+  }
 }
 
 /**
