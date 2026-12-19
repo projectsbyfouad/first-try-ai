@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS images (
 -- stable when two images share a timestamp and when earlier rows are deleted.
 CREATE INDEX IF NOT EXISTS images_created_at_idx ON images (created_at DESC);
 CREATE INDEX IF NOT EXISTS images_created_at_id_idx ON images (created_at DESC, id DESC);
+-- Chat thread summaries, expert batch listings, and thread-scoped deletes look
+-- up images by source and source_id; indexing created_at DESC avoids sorting
+-- when selecting the latest thread thumbnail.
+CREATE INDEX IF NOT EXISTS images_source_source_id_created_at_idx ON images (source, source_id, created_at DESC);
 
 -- A thread stores its complete resumable workflow as JSON plus the fields used
 -- for list display and autosave. Images reference the thread through source_id.
@@ -60,6 +64,8 @@ CREATE TABLE IF NOT EXISTS collection_prompts (
   body text NOT NULL,
   position integer NOT NULL
 );
+-- Ordered prompt lookups by collection support single-snapshot collection reads.
+CREATE INDEX IF NOT EXISTS collection_prompts_collection_pos_idx ON collection_prompts (collection_id, position ASC);
 
 -- The composite key prevents duplicate image membership; both cascading
 -- references clean up collection links if either parent record is removed.

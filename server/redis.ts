@@ -22,6 +22,12 @@ export const redis = new Redis(config.redisUrl, {
   ...(usesTls ? { tls: redisTlsOptions() } : {}),
 });
 
+// Attach an error listener so transient Redis socket drops are logged rather
+// than surfacing as unhandled EventEmitter error events.
+redis.on("error", (err) => {
+  console.error("Redis connection error:", err);
+});
+
 export async function pingRedis() {
   // Keep the exact PONG check in health status so Redis failures surface before
   // a generation request is rejected by the throttle.

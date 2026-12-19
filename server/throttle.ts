@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { config } from "./config.ts";
 import { redis } from "./redis.ts";
 
@@ -21,11 +22,15 @@ export async function waitForSlot(provider: Provider) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const now = Date.now();
     const windowStart = now - windowSec * 1000;
-    const member = `${now}:${Math.random().toString(36).slice(2)}`;
+    // Use a UUID suffix so concurrent requests arriving within the same
+    // millisecond never collide and overwrite each other's sorted-set entry.
+    const member = `${now}:${randomUUID()}`;
 
     // Lua performs expiry, count, and insertion atomically so separate server
     // workers cannot all claim the same final slot in a minute window.
-    const allowed = await redis.eval(
+    // Return a 2-element tuple {allowedFlag, waitMs} so a 1ms remaining delay
+    // can never be misread as the allowed flag (1).
+    const result = (await redis.eval(
       `
       local key = KEYS[1]
       local now = tonumber(ARGV[1])
@@ -33,18 +38,19 @@ export async function waitForSlot(provider: Provider) {
       local limit = tonumber(ARGV[3])
       local member = ARGV[4]
       local windowSec = tonumber(ARGV[5])
-      redis.call('ZREMRANGEBYSCORE', key, 0, windowStart)
+      redis.call('ZREMRANGEBYSCORE', key, '-inf', windowStart)
       local count = redis.call('ZCARD', key)
       if count < limit then
         redis.call('ZADD', key, now, member)
         redis.call('EXPIRE', key, windowSec + 5)
-        return 1
+        return {1, 0}
       end
       local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
       if oldest[2] then
-        return tonumber(oldest[2]) + (windowSec * 1000) - now
+        local delay = tonumber(oldest[2]) + (windowSec * 1000) - now
+        return {0, delay}
       end
-      return 1000
+      return {0, 1000}
       `,
       1,
       key,
@@ -53,10 +59,12 @@ export async function waitForSlot(provider: Provider) {
       String(limit),
       member,
       String(windowSec)
-    );
+    )) as [number | string, number | string];
 
-    if (allowed === 1 || allowed === "1") return;
-    const waitMs = Math.min(Math.max(Number(allowed), 50), 5000);
+    const allowed = Array.isArray(result) ? Number(result[0]) === 1 : false;
+    if (allowed) return;
+    const rawWait = Array.isArray(result) ? Number(result[1]) : 1000;
+    const waitMs = Number.isFinite(rawWait) ? Math.min(Math.max(rawWait, 50), 5000) : 1000;
     await sleep(waitMs);
   }
 
